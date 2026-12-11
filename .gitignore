@@ -6,3 +6,4 @@ result
 result-*
 *.swp
 .DS_Store
+.envrc

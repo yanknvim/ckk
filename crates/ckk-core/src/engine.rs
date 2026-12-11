@@ -68,12 +68,19 @@ pub struct EngineOutput {
     pub mode: InputMode,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreeditKind {
+    Kana,
+    Abbrev,
+    InlineEnglish,
+}
+
 #[derive(Debug, Clone)]
 enum State {
     Direct,
     Preedit {
         reading: String,
-        abbrev: bool,
+        kind: PreeditKind,
         preview: Option<Candidate>,
         preview_reading: String,
     },
@@ -195,17 +202,23 @@ impl CkkEngine {
         let lookup = match &self.state {
             State::Preedit {
                 reading,
-                abbrev,
+                kind: PreeditKind::Kana,
                 preview_reading,
                 ..
             } => {
-                let effective_reading = if !*abbrev && self.romaji.pending() == "n" {
+                let effective_reading = if self.romaji.pending() == "n" {
                     format!("{reading}ん")
                 } else {
                     reading.clone()
                 };
-                Some((effective_reading, *abbrev, preview_reading.clone()))
+                Some((effective_reading, false, preview_reading.clone()))
             }
+            State::Preedit {
+                reading,
+                kind: PreeditKind::Abbrev,
+                preview_reading,
+                ..
+            } => Some((reading.clone(), true, preview_reading.clone())),
             _ => None,
         };
 
@@ -349,7 +362,7 @@ impl CkkEngine {
             self.romaji.clear();
             self.state = State::Preedit {
                 reading: String::new(),
-                abbrev: false,
+                kind: PreeditKind::Kana,
                 preview: None,
                 preview_reading: String::new(),
             };
@@ -376,7 +389,7 @@ impl CkkEngine {
                     let commit = self.flush_pending_n();
                     self.state = State::Preedit {
                         reading: String::new(),
-                        abbrev: true,
+                        kind: PreeditKind::Abbrev,
                         preview: None,
                         preview_reading: String::new(),
                     };
@@ -386,21 +399,18 @@ impl CkkEngine {
             }
         }
 
-        // Shift + ASCII uppercase letter -> enter ▽ mode and feed lowercased letter!
+        // Shift + ASCII letter -> start inline English preedit (e.g. Rust, TypeScript, API).
         if ch.is_ascii_uppercase() || (shift && ch.is_ascii_alphabetic()) {
             let commit = self.flush_pending_n();
             self.romaji.clear();
-
-            let lower = ch.to_ascii_lowercase();
-            let produced = self.romaji.push(lower);
-            let preview_needed = !produced.is_empty();
+            let first = if shift { ch.to_ascii_uppercase() } else { ch };
             self.state = State::Preedit {
-                reading: produced,
-                abbrev: false,
+                reading: first.to_string(),
+                kind: PreeditKind::InlineEnglish,
                 preview: None,
                 preview_reading: String::new(),
             };
-            return self.snapshot(true, commit, preview_needed);
+            return self.snapshot(true, commit, false);
         }
 
         // Standard direct romaji input -> immediate commit!
@@ -433,6 +443,14 @@ impl CkkEngine {
             return self.snapshot(true, None, false);
         }
 
+        let is_inline_english = matches!(
+            self.state,
+            State::Preedit {
+                kind: PreeditKind::InlineEnglish,
+                ..
+            }
+        );
+
         match event.key {
             Key::Escape => {
                 self.romaji.clear();
@@ -448,15 +466,20 @@ impl CkkEngine {
                 let mut preview_needed = false;
                 if let State::Preedit {
                     reading,
+                    kind,
                     preview,
                     preview_reading,
-                    ..
                 } = &mut self.state
                 {
                     if reading.pop().is_some() {
                         *preview = None;
                         preview_reading.clear();
-                        preview_needed = !reading.is_empty();
+                        if *kind == PreeditKind::InlineEnglish && reading.is_empty() {
+                            cancel = true;
+                        } else {
+                            preview_needed =
+                                *kind != PreeditKind::InlineEnglish && !reading.is_empty();
+                        }
                     } else {
                         cancel = true;
                     }
@@ -466,9 +489,15 @@ impl CkkEngine {
                 }
                 self.snapshot(true, None, preview_needed)
             }
+            Key::Space if is_inline_english => self.commit_inline_english_with_space(),
             Key::Space => self.enter_converting(surrounding_left, surrounding_right),
             Key::Tab => self.commit_preedit_top_candidate(surrounding_left, surrounding_right),
             Key::Char(ch) => self.handle_preedit_char(ch, event.shift),
+            Key::Left | Key::Right | Key::Up | Key::Down | Key::Other(_) if is_inline_english => {
+                let committed = self.take_preedit_literal();
+                self.context_tracker.reset();
+                self.snapshot(false, committed, false)
+            }
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Other(_) => {
                 self.snapshot(true, None, false)
             }
@@ -478,8 +507,35 @@ impl CkkEngine {
     fn handle_preedit_char(&mut self, ch: char, shift: bool) -> EngineOutput {
         let sticky = self.config.sticky_shift_char();
 
-        let abbrev = matches!(self.state, State::Preedit { abbrev: true, .. });
-        if abbrev {
+        let kind = match self.state {
+            State::Preedit { kind, .. } => kind,
+            _ => return self.snapshot(true, None, false),
+        };
+
+        if kind == PreeditKind::InlineEnglish {
+            // Sticky shift (default ';') commits English and starts ▽ kana conversion seamlessly.
+            if sticky == Some(ch) && !shift {
+                let committed = self.take_preedit_literal();
+                self.state = State::Preedit {
+                    reading: String::new(),
+                    kind: PreeditKind::Kana,
+                    preview: None,
+                    preview_reading: String::new(),
+                };
+                return self.snapshot(true, committed, false);
+            }
+            let out_ch = if shift && ch.is_ascii_lowercase() {
+                ch.to_ascii_uppercase()
+            } else {
+                ch
+            };
+            if let State::Preedit { reading, .. } = &mut self.state {
+                reading.push(out_ch);
+            }
+            return self.snapshot(true, None, false);
+        }
+
+        if kind == PreeditKind::Abbrev {
             if let State::Preedit {
                 reading,
                 preview,
@@ -544,26 +600,40 @@ impl CkkEngine {
         self.snapshot(true, None, preview_needed)
     }
 
-    fn commit_preedit_literal(&mut self) -> EngineOutput {
+    fn take_preedit_literal(&mut self) -> Option<String> {
         let tail_n = self.romaji.flush_n();
         self.romaji.clear();
-        let (mut reading, abbrev) = match std::mem::replace(&mut self.state, State::Direct) {
-            State::Preedit { reading, abbrev, .. } => (reading, abbrev),
-            _ => (String::new(), false),
+        let (mut reading, kind) = match std::mem::replace(&mut self.state, State::Direct) {
+            State::Preedit { reading, kind, .. } => (reading, kind),
+            _ => return None,
         };
-        if !abbrev {
+        if kind == PreeditKind::Kana {
             reading.push_str(&tail_n);
         }
         if reading.is_empty() {
-            return self.snapshot(true, None, false);
+            return None;
         }
-        let out = if abbrev {
-            reading
-        } else {
+        let out = if kind == PreeditKind::Kana {
             self.format_direct_kana(&reading)
+        } else {
+            reading
         };
         self.context_tracker.push_committed(&out);
-        self.snapshot(true, Some(out), false)
+        Some(out)
+    }
+
+    fn commit_preedit_literal(&mut self) -> EngineOutput {
+        let committed = self.take_preedit_literal();
+        self.snapshot(true, committed, false)
+    }
+
+    fn commit_inline_english_with_space(&mut self) -> EngineOutput {
+        let Some(mut word) = self.take_preedit_literal() else {
+            return self.snapshot(true, None, false);
+        };
+        word.push(' ');
+        self.context_tracker.push_committed(" ");
+        self.snapshot(true, Some(word), false)
     }
 
     fn commit_preedit_top_candidate(
@@ -575,23 +645,36 @@ impl CkkEngine {
         let tail_n = self.romaji.flush_n();
         self.romaji.clear();
 
-        let (mut reading, abbrev, cached_preview, cached_reading) =
+        let (mut reading, kind, cached_preview, cached_reading) =
             match std::mem::replace(&mut self.state, State::Direct) {
                 State::Preedit {
                     reading,
-                    abbrev,
+                    kind,
                     preview,
                     preview_reading,
-                } => (reading, abbrev, preview, preview_reading),
+                } => (reading, kind, preview, preview_reading),
                 _ => return self.snapshot(true, None, false),
             };
-        if !abbrev {
+        if kind == PreeditKind::Kana {
             reading.push_str(&tail_n);
         }
         if reading.is_empty() {
             return self.snapshot(true, None, false);
         }
 
+        if kind == PreeditKind::InlineEnglish {
+            let top = self
+                .dict
+                .read()
+                .ok()
+                .and_then(|d| d.first_user_match(&reading))
+                .map(|c| c.surface)
+                .unwrap_or(reading);
+            self.context_tracker.push_committed(&top);
+            return self.snapshot(true, Some(top), false);
+        }
+
+        let abbrev = kind == PreeditKind::Abbrev;
         let top = if cached_reading == reading && cached_preview.is_some() {
             cached_preview.unwrap().surface
         } else {
@@ -621,12 +704,12 @@ impl CkkEngine {
         let (mut reading, abbrev, cached_preview, cached_reading) = match &self.state {
             State::Preedit {
                 reading,
-                abbrev,
+                kind,
                 preview,
                 preview_reading,
             } => (
                 reading.clone(),
-                *abbrev,
+                *kind == PreeditKind::Abbrev,
                 preview.clone(),
                 preview_reading.clone(),
             ),
@@ -795,7 +878,11 @@ impl CkkEngine {
             {
                 self.state = State::Preedit {
                     reading,
-                    abbrev,
+                    kind: if abbrev {
+                        PreeditKind::Abbrev
+                    } else {
+                        PreeditKind::Kana
+                    },
                     preview: None,
                     preview_reading: String::new(),
                 };
@@ -835,7 +922,11 @@ impl CkkEngine {
                     {
                         self.state = State::Preedit {
                             reading,
-                            abbrev,
+                            kind: if abbrev {
+                                PreeditKind::Abbrev
+                            } else {
+                                PreeditKind::Kana
+                            },
                             preview: None,
                             preview_reading: String::new(),
                         };
@@ -914,16 +1005,16 @@ impl CkkEngine {
             }
             State::Preedit {
                 reading,
-                abbrev,
+                kind,
                 preview: Some(cand),
                 ..
             } if idx == 0 => {
                 let surface = cand.surface.clone();
                 let mut reading = reading.clone();
-                let abbrev = *abbrev;
+                let kind = *kind;
                 let tail_n = self.romaji.flush_n();
                 self.romaji.clear();
-                if !abbrev {
+                if kind == PreeditKind::Kana {
                     reading.push_str(&tail_n);
                 }
                 self.state = State::Direct;
@@ -959,11 +1050,19 @@ impl CkkEngine {
                 )
             }
             State::Preedit {
-                reading, preview, ..
+                reading,
+                kind,
+                preview,
+                ..
             } => {
-                let mut text = String::from("▽");
-                text.push_str(reading);
-                text.push_str(self.romaji.pending());
+                let text = if *kind == PreeditKind::InlineEnglish {
+                    reading.clone()
+                } else {
+                    let mut t = String::from("▽");
+                    t.push_str(reading);
+                    t.push_str(self.romaji.pending());
+                    t
+                };
                 let cursor_bytes = text.len();
 
                 let cands = if self.config.show_live_preview {
@@ -1127,11 +1226,51 @@ mod tests {
         evs.push(key(Key::Enter));
         assert_eq!(type_sequence(&mut engine, &evs), "書く");
 
-        // Accidental SKK habit "KaKu<Space><Enter>" -> still "書く" (no broken okurigana state)
-        let mut evs2: Vec<KeyEvent> = "KaKu".chars().map(key_char).collect();
+        // Accidental SKK okurigana Shift inside ▽ (";kaKu<Space><Enter>") -> still "書く"
+        let mut evs2: Vec<KeyEvent> = ";kaKu".chars().map(key_char).collect();
         evs2.push(key(Key::Space));
         evs2.push(key(Key::Enter));
         assert_eq!(type_sequence(&mut engine, &evs2), "書く");
+    }
+
+    #[test]
+    fn shift_starts_inline_english_with_seamless_japanese_mixing() {
+        let mut engine = new_test_engine();
+
+        // "Rust<Enter>no;kaku<Space><Enter>" -> "Rustの書く"
+        let mut evs: Vec<KeyEvent> = "Rust".chars().map(key_char).collect();
+        evs.push(key(Key::Enter));
+        evs.extend("no;kaku".chars().map(key_char));
+        evs.push(key(Key::Space));
+        evs.push(key(Key::Enter));
+        assert_eq!(type_sequence(&mut engine, &evs), "Rustの書く");
+
+        // Space commits English + trailing half-width space: "TypeScript<Space>de;kaku<Space><Enter>"
+        let mut evs2: Vec<KeyEvent> = "TypeScript".chars().map(key_char).collect();
+        evs2.push(key(Key::Space));
+        evs2.extend("de;kaku".chars().map(key_char));
+        evs2.push(key(Key::Space));
+        evs2.push(key(Key::Enter));
+        assert_eq!(type_sequence(&mut engine, &evs2), "TypeScript で書く");
+
+        // Sticky shift ';' chains straight from English into ▽ conversion: "API;kyou<Space><Enter>" -> "API今日"
+        let mut evs3: Vec<KeyEvent> = "API;kyou".chars().map(key_char).collect();
+        evs3.push(key(Key::Space));
+        evs3.push(key(Key::Enter));
+        assert_eq!(type_sequence(&mut engine, &evs3), "API今日");
+
+        // Implicit commit from ▼ into Shift English + pending 'n' flush: ";kyou<Space>Rust<Enter>" -> "今日Rust"
+        let mut evs4: Vec<KeyEvent> = ";kyou".chars().map(key_char).collect();
+        evs4.push(key(Key::Space));
+        evs4.extend("Rust".chars().map(key_char));
+        evs4.push(key(Key::Enter));
+        assert_eq!(type_sequence(&mut engine, &evs4), "今日Rust");
+
+        // Backspace to empty exits inline English cleanly without leaving empty preedit.
+        engine.process_key(&key_char('A'), None, None);
+        let out = engine.process_key(&key(Key::Backspace), None, None);
+        assert_eq!(out.preedit.text, "");
+        assert_eq!(type_sequence(&mut engine, &[key_char('a')]), "あ");
     }
 
     #[test]

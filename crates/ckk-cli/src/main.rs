@@ -281,7 +281,7 @@ fn render_tui(
     execute!(stdout, SetForegroundColor(Color::DarkGrey))?;
     write!(
         stdout,
-        " ;/Shift: 変換開始(▽) | Space: 変換(▼)/次候補 | x: 前候補 | Tab: プレビュー即確定 | Enter: 確定/改行 | q/l//: モード | ←→: カーソル移動(右文脈テスト) | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
+        " ;: 変換開始(▽) | Shift+英字: 一時英語 | Space: 変換(▼)/次候補 | x: 前候補 | Tab: 即確定 | Enter: 確定 | q/l//: モード | ←→: カーソル | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
     )?;
     write!(
         stdout,
