@@ -24,11 +24,13 @@ public:
 private:
     bool ensureConnected();
     bool tryConnect();
+    void syncConfig();
     void trySpawnDaemon();
     void disconnect();
     static std::string socketPath();
 
     int fd_ = -1;
+    std::string readBuf_;
     uint64_t previewDebounceMs_ = 40;
     std::chrono::steady_clock::time_point lastSpawnAttempt_{};
     bool hasAttemptedSpawn_ = false;

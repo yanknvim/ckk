@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +92,7 @@ pub struct CkkEngine {
     mode: InputMode,
     state: State,
     romaji: RomajiBuffer,
-    dict: DictionaryManager,
+    dict: Arc<RwLock<DictionaryManager>>,
     converter: Arc<dyn NeuralConverter>,
     context_tracker: ContextTracker,
 }
@@ -100,7 +100,7 @@ pub struct CkkEngine {
 impl CkkEngine {
     pub fn new(
         config: Config,
-        dict: DictionaryManager,
+        dict: Arc<RwLock<DictionaryManager>>,
         converter: Arc<dyn NeuralConverter>,
     ) -> Self {
         let table = RomajiTable::load_with_custom(config.resolved_custom_romaji_path().as_deref());
@@ -115,20 +115,8 @@ impl CkkEngine {
         }
     }
 
-    pub fn config(&self) -> &Config {
-        &self.config
-    }
-
     pub fn mode(&self) -> InputMode {
         self.mode
-    }
-
-    pub fn is_in_preedit(&self) -> bool {
-        matches!(self.state, State::Preedit { .. })
-    }
-
-    pub fn reset_context(&mut self) {
-        self.context_tracker.reset();
     }
 
     pub fn reset_session(&mut self) {
@@ -137,8 +125,43 @@ impl CkkEngine {
         self.context_tracker.reset();
     }
 
-    pub fn add_user_entry(&mut self, reading: &str, surface: &str) -> std::io::Result<()> {
-        self.dict.add_user_entry(reading, surface)
+    fn flush_pending_n(&mut self) -> Option<String> {
+        let flushed = self.romaji.flush_n();
+        if flushed.is_empty() {
+            return None;
+        }
+        let out = self.format_direct_kana(&flushed);
+        self.context_tracker.push_committed(&out);
+        Some(out)
+    }
+
+    fn preview_top_candidate(
+        &self,
+        reading: &str,
+        ctx: &ConversionContext,
+        abbrev: bool,
+    ) -> Option<Candidate> {
+        if let Ok(dict) = self.dict.read() {
+            if let Some(user_cand) = dict.first_user_match(reading) {
+                return Some(user_cand);
+            }
+            if let Some(learned_cand) = dict.top_learned_for_context(reading, &ctx.left) {
+                return Some(learned_cand);
+            }
+        }
+        if let Some((surface, _score)) = self.converter.convert_greedy(reading, ctx, abbrev) {
+            return Some(Candidate {
+                surface,
+                annotation: None,
+                source: CandidateSource::Zenz,
+            });
+        }
+        self.dict
+            .read()
+            .ok()?
+            .merge_candidates(reading, &ctx.left, Vec::new())
+            .into_iter()
+            .next()
     }
 
     fn resolve_context(
@@ -161,7 +184,7 @@ impl CkkEngine {
         }
     }
 
-    /// Stage-1 incremental preview refresh (fast Greedy + user-dict exact match).
+    /// Stage-1 incremental preview refresh (user dict, learned context, then fast Greedy).
     /// Called after the configured debounce while in ▽ state.
     pub fn refresh_preview(
         &mut self,
@@ -169,43 +192,45 @@ impl CkkEngine {
         surrounding_right: Option<&str>,
     ) -> EngineOutput {
         let ctx = self.resolve_context(surrounding_left, surrounding_right);
-        if let State::Preedit {
-            reading,
-            abbrev,
-            preview,
-            preview_reading,
-        } = &mut self.state
-        {
-            let effective_reading = if !*abbrev && self.romaji.pending() == "n" {
-                format!("{reading}ん")
-            } else {
-                reading.clone()
-            };
-
-            if effective_reading.is_empty() {
-                *preview = None;
-                preview_reading.clear();
-            } else if *preview_reading != effective_reading {
-                // Layer 1: user dictionary exact match takes immediate top priority
-                let cand = if let Some(user_cand) = self.dict.first_user_match(&effective_reading) {
-                    Some(user_cand)
-                } else if let Some((surface, _score)) =
-                    self.converter
-                        .convert_greedy(&effective_reading, &ctx, *abbrev)
-                {
-                    Some(Candidate {
-                        surface,
-                        annotation: None,
-                        source: CandidateSource::Zenz,
-                    })
+        let lookup = match &self.state {
+            State::Preedit {
+                reading,
+                abbrev,
+                preview_reading,
+                ..
+            } => {
+                let effective_reading = if !*abbrev && self.romaji.pending() == "n" {
+                    format!("{reading}ん")
                 } else {
-                    self.dict
-                        .merge_candidates(&effective_reading, &ctx.left, Vec::new())
-                        .into_iter()
-                        .next()
+                    reading.clone()
                 };
-                *preview = cand;
-                *preview_reading = effective_reading;
+                Some((effective_reading, *abbrev, preview_reading.clone()))
+            }
+            _ => None,
+        };
+
+        if let Some((effective_reading, abbrev, prev_reading)) = lookup {
+            if effective_reading.is_empty() {
+                if let State::Preedit {
+                    preview,
+                    preview_reading,
+                    ..
+                } = &mut self.state
+                {
+                    *preview = None;
+                    preview_reading.clear();
+                }
+            } else if prev_reading != effective_reading {
+                let cand = self.preview_top_candidate(&effective_reading, &ctx, abbrev);
+                if let State::Preedit {
+                    preview,
+                    preview_reading,
+                    ..
+                } = &mut self.state
+                {
+                    *preview = cand;
+                    *preview_reading = effective_reading;
+                }
             }
         }
         self.snapshot(false, None, false)
@@ -245,7 +270,7 @@ impl CkkEngine {
             return self.snapshot(false, None, false);
         }
 
-        match self.state.clone() {
+        match &self.state {
             State::Direct => self.handle_direct(event),
             State::Preedit { .. } => self.handle_preedit(event, surrounding_left, surrounding_right),
             State::Converting { .. } => {
@@ -259,14 +284,7 @@ impl CkkEngine {
         if event.ctrl {
             match event.key {
                 Key::Char('j') | Key::Char('J') => {
-                    let flushed = self.romaji.flush_n();
-                    let committed = if flushed.is_empty() {
-                        None
-                    } else {
-                        let out = self.format_direct_kana(&flushed);
-                        self.context_tracker.push_committed(&out);
-                        Some(out)
-                    };
+                    let committed = self.flush_pending_n();
                     self.romaji.clear();
                     return self.snapshot(true, committed, false);
                 }
@@ -327,68 +345,35 @@ impl CkkEngine {
 
         // Sticky shift key (default ';') -> enter ▽ mode
         if sticky == Some(ch) && !shift {
-            let mut commit = String::new();
-            let flushed = self.romaji.flush_n();
-            if !flushed.is_empty() {
-                commit.push_str(&self.format_direct_kana(&flushed));
-            }
+            let commit = self.flush_pending_n();
             self.romaji.clear();
-            if !commit.is_empty() {
-                self.context_tracker.push_committed(&commit);
-            }
             self.state = State::Preedit {
                 reading: String::new(),
                 abbrev: false,
                 preview: None,
                 preview_reading: String::new(),
             };
-            return self.snapshot(
-                true,
-                if commit.is_empty() { None } else { Some(commit) },
-                false,
-            );
+            return self.snapshot(true, commit, false);
         }
 
         // Mode keys when romaji buffer is empty (or flush lone 'n' first)
-        if !shift {
+        if !shift && (self.romaji.is_empty() || self.romaji.pending() == "n") {
             match ch {
-                'q' if self.romaji.is_empty() || self.romaji.pending() == "n" => {
-                    let flushed = self.romaji.flush_n();
-                    let commit = if flushed.is_empty() {
-                        None
-                    } else {
-                        let out = self.format_direct_kana(&flushed);
-                        self.context_tracker.push_committed(&out);
-                        Some(out)
-                    };
+                'q' => {
+                    let commit = self.flush_pending_n();
                     self.mode = match self.mode {
                         InputMode::Hiragana => InputMode::Katakana,
-                        InputMode::Katakana => InputMode::Hiragana,
-                        InputMode::Latin => InputMode::Hiragana,
+                        InputMode::Katakana | InputMode::Latin => InputMode::Hiragana,
                     };
                     return self.snapshot(true, commit, false);
                 }
-                'l' if self.romaji.is_empty() || self.romaji.pending() == "n" => {
-                    let flushed = self.romaji.flush_n();
-                    let commit = if flushed.is_empty() {
-                        None
-                    } else {
-                        let out = self.format_direct_kana(&flushed);
-                        self.context_tracker.push_committed(&out);
-                        Some(out)
-                    };
+                'l' => {
+                    let commit = self.flush_pending_n();
                     self.mode = InputMode::Latin;
                     return self.snapshot(true, commit, false);
                 }
-                '/' if self.romaji.is_empty() || self.romaji.pending() == "n" => {
-                    let flushed = self.romaji.flush_n();
-                    let commit = if flushed.is_empty() {
-                        None
-                    } else {
-                        let out = self.format_direct_kana(&flushed);
-                        self.context_tracker.push_committed(&out);
-                        Some(out)
-                    };
+                '/' => {
+                    let commit = self.flush_pending_n();
                     self.state = State::Preedit {
                         reading: String::new(),
                         abbrev: true,
@@ -403,15 +388,8 @@ impl CkkEngine {
 
         // Shift + ASCII uppercase letter -> enter ▽ mode and feed lowercased letter!
         if ch.is_ascii_uppercase() || (shift && ch.is_ascii_alphabetic()) {
-            let mut commit = String::new();
-            let flushed = self.romaji.flush_n();
-            if !flushed.is_empty() {
-                commit.push_str(&self.format_direct_kana(&flushed));
-            }
+            let commit = self.flush_pending_n();
             self.romaji.clear();
-            if !commit.is_empty() {
-                self.context_tracker.push_committed(&commit);
-            }
 
             let lower = ch.to_ascii_lowercase();
             let produced = self.romaji.push(lower);
@@ -422,11 +400,7 @@ impl CkkEngine {
                 preview: None,
                 preview_reading: String::new(),
             };
-            return self.snapshot(
-                true,
-                if commit.is_empty() { None } else { Some(commit) },
-                preview_needed,
-            );
+            return self.snapshot(true, commit, preview_needed);
         }
 
         // Standard direct romaji input -> immediate commit!
@@ -620,20 +594,15 @@ impl CkkEngine {
 
         let top = if cached_reading == reading && cached_preview.is_some() {
             cached_preview.unwrap().surface
-        } else if let Some(u) = self.dict.first_user_match(&reading) {
-            u.surface
-        } else if let Some((surface, _)) = self.converter.convert_greedy(&reading, &ctx, abbrev) {
-            surface
         } else {
-            self.dict
-                .merge_candidates(&reading, &ctx.left, Vec::new())
-                .into_iter()
-                .next()
+            self.preview_top_candidate(&reading, &ctx, abbrev)
                 .map(|c| c.surface)
                 .unwrap_or_else(|| reading.clone())
         };
 
-        self.dict.record_selection(&reading, &ctx.left, &top);
+        if let Ok(mut dict) = self.dict.write() {
+            dict.record_selection(&reading, &ctx.left, &top);
+        }
         self.context_tracker.push_committed(&top);
         self.snapshot(true, Some(top), false)
     }
@@ -677,7 +646,11 @@ impl CkkEngine {
             if let Some(first_cand) = cached_preview {
                 let mut initial = vec![first_cand.clone()];
                 // Also include any fast dictionary matches immediately without blocking on beam search.
-                let dict_only = self.dict.merge_candidates(&reading, &ctx.left, Vec::new());
+                let dict_only = self
+                    .dict
+                    .read()
+                    .map(|d| d.merge_candidates(&reading, &ctx.left, Vec::new()))
+                    .unwrap_or_default();
                 for c in dict_only {
                     if !initial.iter().any(|x| x.surface == c.surface) {
                         initial.push(c);
@@ -722,7 +695,7 @@ impl CkkEngine {
         ctx: &ConversionContext,
         abbrev: bool,
     ) -> Vec<Candidate> {
-        let mut zenz_cands = if self.converter.is_available() {
+        let zenz_cands = if self.converter.is_available() {
             let beam = self.converter.convert_beam(
                 reading,
                 ctx,
@@ -741,14 +714,11 @@ impl CkkEngine {
             Vec::new()
         };
 
-        // Ensure greedy top-1 is always present if beam search pruned it.
-        if zenz_cands.is_empty() && self.converter.is_available() {
-            if let Some(g) = self.converter.convert_greedy(reading, ctx, abbrev) {
-                zenz_cands.push(g);
-            }
-        }
-
-        let mut merged = self.dict.merge_candidates(reading, &ctx.left, zenz_cands);
+        let mut merged = self
+            .dict
+            .read()
+            .map(|d| d.merge_candidates(reading, &ctx.left, zenz_cands))
+            .unwrap_or_default();
         if !merged.iter().any(|c| c.surface == reading) {
             merged.push(Candidate {
                 surface: reading.to_string(),
@@ -921,7 +891,9 @@ impl CkkEngine {
             .get(index)
             .map(|c| c.surface.clone())
             .unwrap_or(reading.clone());
-        self.dict.record_selection(&reading, &context.left, &surface);
+        if let Ok(mut dict) = self.dict.write() {
+            dict.record_selection(&reading, &context.left, &surface);
+        }
         self.context_tracker.push_committed(&surface);
         Some(surface)
     }
@@ -942,12 +914,18 @@ impl CkkEngine {
             }
             State::Preedit {
                 reading,
+                abbrev,
                 preview: Some(cand),
                 ..
             } if idx == 0 => {
                 let surface = cand.surface.clone();
-                let reading = reading.clone();
+                let mut reading = reading.clone();
+                let abbrev = *abbrev;
+                let tail_n = self.romaji.flush_n();
                 self.romaji.clear();
+                if !abbrev {
+                    reading.push_str(&tail_n);
+                }
                 self.state = State::Direct;
                 let ctx = self.context_tracker.resolve(
                     None,
@@ -955,7 +933,9 @@ impl CkkEngine {
                     self.config.zenz.max_left_context_chars,
                     0,
                 );
-                self.dict.record_selection(&reading, &ctx.left, &surface);
+                if let Ok(mut dict) = self.dict.write() {
+                    dict.record_selection(&reading, &ctx.left, &surface);
+                }
                 self.context_tracker.push_committed(&surface);
                 self.snapshot(true, Some(surface), false)
             }
@@ -1108,13 +1088,17 @@ mod tests {
         committed
     }
 
+    fn new_test_engine() -> CkkEngine {
+        CkkEngine::new(
+            Config::default(),
+            Arc::new(RwLock::new(DictionaryManager::in_memory())),
+            Arc::new(MockZenz),
+        )
+    }
+
     #[test]
     fn types_kyou_space_haii_tenki_space_desune() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         let mut events = Vec::new();
         for c in ";kyou".chars() {
@@ -1135,11 +1119,7 @@ mod tests {
 
     #[test]
     fn okurigana_shift_not_needed_and_accidental_shift_safe() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         // ";kaku<Space><Enter>" -> "書く"
         let mut evs: Vec<KeyEvent> = ";kaku".chars().map(key_char).collect();
@@ -1156,11 +1136,7 @@ mod tests {
 
     #[test]
     fn space_is_deterministic_even_after_live_preview() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         for c in ";kyou".chars() {
             engine.process_key(&key_char(c), None, None);
@@ -1188,11 +1164,7 @@ mod tests {
 
     #[test]
     fn right_context_disambiguates_homophones() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         for c in ";hasi".chars() {
             engine.process_key(&key_char(c), Some("川にかかる"), Some("を渡る"));
@@ -1203,11 +1175,7 @@ mod tests {
 
     #[test]
     fn preedit_enter_commits_hiragana_and_tab_commits_top_candidate() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         // Enter in ▽ commits hiragana
         let mut evs: Vec<KeyEvent> = ";kyou".chars().map(key_char).collect();
@@ -1222,11 +1190,7 @@ mod tests {
 
     #[test]
     fn modes_katakana_latin_and_abbrev_work() {
-        let mut engine = CkkEngine::new(
-            Config::default(),
-            DictionaryManager::in_memory(),
-            Arc::new(MockZenz),
-        );
+        let mut engine = new_test_engine();
 
         // q inside ▽ converts reading to katakana
         let mut evs: Vec<KeyEvent> = ";tenkiq".chars().map(key_char).collect();
@@ -1254,5 +1218,29 @@ mod tests {
             None,
         );
         assert_eq!(engine.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn live_preview_and_select_candidate_honor_learning_and_trailing_n() {
+        let dict = Arc::new(RwLock::new(DictionaryManager::in_memory()));
+        dict.write().unwrap().record_selection("はし", "これは", "箸");
+        let mut engine = CkkEngine::new(Config::default(), Arc::clone(&dict), Arc::new(MockZenz));
+
+        // MockZenz returns "端" first without right context, but learning must win in preview too.
+        for c in ";hasi".chars() {
+            engine.process_key(&key_char(c), Some("これは"), None);
+        }
+        let prev = engine.refresh_preview(Some("これは"), None);
+        assert_eq!(prev.candidates.items[0].surface, "箸");
+
+        // Clicking preview with pending trailing 'n' must record "てん" (not "て").
+        engine.reset_session();
+        for c in ";ten".chars() {
+            engine.process_key(&key_char(c), Some("これは"), None);
+        }
+        let _ = engine.refresh_preview(Some("これは"), None);
+        let sel = engine.select_candidate(0);
+        assert_eq!(sel.commit.as_deref(), Some("てん"));
+        assert!(dict.read().unwrap().top_learned_for_context("て", "").is_none());
     }
 }

@@ -54,8 +54,32 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-        in
-        {
+          ckk = pkgs.rustPlatform.buildRustPackage {
+            pname = "ckk";
+            version = "0.1.0";
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+            ];
+
+            buildInputs = with pkgs; [
+              llama-cpp
+              llama-cpp.dev
+            ];
+
+            LIBLLAMA_INCLUDE_DIR = "${pkgs.llama-cpp.dev}/include";
+            LIBLLAMA_LIB_DIR = "${pkgs.llama-cpp}/lib";
+
+            meta = with pkgs.lib; {
+              description = "SKK-like Japanese IME daemon and CLI powered by Zenz";
+              license = with licenses; [ mit asl20 ];
+              platforms = platforms.linux;
+              mainProgram = "ckk-cli";
+            };
+          };
+
           fcitx5-ckk = pkgs.stdenv.mkDerivation {
             pname = "fcitx5-ckk";
             version = "0.1.0";
@@ -73,7 +97,21 @@
               fcitx5
               nlohmann_json
             ];
+
+            cmakeFlags = [
+              "-DCKKD_DEFAULT_BIN=${ckk}/bin/ckkd"
+            ];
+
+            meta = with pkgs.lib; {
+              description = "Fcitx5 frontend addon for CKK";
+              license = with licenses; [ mit asl20 ];
+              platforms = platforms.linux;
+            };
           };
+        in
+        {
+          default = ckk;
+          inherit ckk fcitx5-ckk;
         });
     };
 }

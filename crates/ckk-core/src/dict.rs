@@ -7,6 +7,8 @@ use encoding_rs::EUC_JP;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::context::tail_chars;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CandidateSource {
     UserDict,
@@ -99,17 +101,27 @@ impl DictionaryManager {
         }
     }
 
-    /// Add or promote an entry in the manual user dictionary and persist it.
+    /// Add or promote an entry in the manual user dictionary and persist it atomically.
     pub fn add_user_entry(&mut self, reading: &str, surface: &str) -> std::io::Result<()> {
+        if reading.is_empty() || reading.chars().any(char::is_whitespace) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "reading must be non-empty and contain no whitespace",
+            ));
+        }
+        if surface.is_empty() || surface.chars().any(|c| matches!(c, '/' | ';' | '\n' | '\r')) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "surface must be non-empty and must not contain '/', ';', or newlines",
+            ));
+        }
+
         let entry = self.user_entries.entry(reading.to_string()).or_default();
         entry.retain(|(s, _)| s != surface);
         entry.insert(0, (surface.to_string(), None));
 
         if self.user_dict_path.as_os_str().is_empty() {
             return Ok(());
-        }
-        if let Some(parent) = self.user_dict_path.parent() {
-            fs::create_dir_all(parent)?;
         }
 
         let mut keys: Vec<&String> = self.user_entries.keys().collect();
@@ -134,7 +146,7 @@ impl DictionaryManager {
                 out.push('\n');
             }
         }
-        fs::write(&self.user_dict_path, out)
+        atomic_write(&self.user_dict_path, out.as_bytes())
     }
 
     /// Record a committed candidate for modest context-aware learning.
@@ -167,11 +179,8 @@ impl DictionaryManager {
         }
 
         if !self.learning_path.as_os_str().is_empty() {
-            if let Some(parent) = self.learning_path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
             if let Ok(json) = serde_json::to_string_pretty(&self.learning) {
-                let _ = fs::write(&self.learning_path, json);
+                let _ = atomic_write(&self.learning_path, json.as_bytes());
             }
         }
     }
@@ -185,6 +194,25 @@ impl DictionaryManager {
                 surface: surface.clone(),
                 annotation: annotation.clone(),
                 source: CandidateSource::UserDict,
+            })
+    }
+
+    /// Lookup best exact left-context learned candidate so Stage-1 preview and Stage-2 agree.
+    pub fn top_learned_for_context(&self, reading: &str, left_context: &str) -> Option<Candidate> {
+        let tail = tail_chars(left_context, 4);
+        if tail.is_empty() {
+            return None;
+        }
+        self.learning
+            .entries
+            .get(reading)?
+            .iter()
+            .filter(|e| e.context_tail == tail)
+            .max_by_key(|e| (e.count, e.last_used_unix))
+            .map(|e| Candidate {
+                surface: e.surface.clone(),
+                annotation: None,
+                source: CandidateSource::ZenzLearned,
             })
     }
 
@@ -211,6 +239,13 @@ impl DictionaryManager {
                         source: CandidateSource::UserDict,
                     });
                 }
+            }
+        }
+
+        // Layer 2: Exact left-context learned match (matches Stage-1 preview rule)
+        if let Some(learned_top) = self.top_learned_for_context(reading, left_context) {
+            if seen.insert(learned_top.surface.clone()) {
+                result.push(learned_top);
             }
         }
 
@@ -275,13 +310,15 @@ impl DictionaryManager {
     }
 }
 
-fn tail_chars(s: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max_chars {
-        s.to_string()
-    } else {
-        chars[chars.len() - max_chars..].iter().collect()
+fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
     }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)
 }
 
 /// Parse an SKK-JISYO file (UTF-8 or EUC-JP), loading okuri-nasi entries.
@@ -389,5 +426,34 @@ mod tests {
         assert_eq!(merged[0].source, CandidateSource::UserDict);
         assert_eq!(merged[1].source, CandidateSource::Zenz);
         assert_eq!(merged[3].source, CandidateSource::SkkDict);
+    }
+
+    #[test]
+    fn user_dict_validates_delimiters_and_persists_atomically() {
+        let dir = std::env::temp_dir().join(format!("ckk-dict-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let user_path = dir.join("user.jisyo");
+        let learn_path = dir.join("learning.json");
+
+        let mut mgr = DictionaryManager::load(user_path.clone(), learn_path.clone(), &[]);
+        assert!(mgr.add_user_entry("bad key", "候補").is_err());
+        assert!(mgr.add_user_entry("すらっしゅ", "A/B").is_err());
+        assert!(mgr.add_user_entry("せみ", "a;b").is_err());
+        assert!(mgr.add_user_entry("改行", "a\nb").is_err());
+
+        mgr.add_user_entry("きょう", "今日").unwrap();
+        mgr.record_selection("はし", "ご飯を", "箸");
+
+        let reloaded = DictionaryManager::load(user_path, learn_path, &[]);
+        assert_eq!(reloaded.first_user_match("きょう").unwrap().surface, "今日");
+        assert_eq!(
+            reloaded.top_learned_for_context("はし", "ご飯を").unwrap().surface,
+            "箸"
+        );
+        let merged = reloaded.merge_candidates("はし", "ご飯を", vec![("橋".into(), -0.1)]);
+        assert_eq!(merged[0].surface, "箸");
+        assert_eq!(merged[0].source, CandidateSource::ZenzLearned);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

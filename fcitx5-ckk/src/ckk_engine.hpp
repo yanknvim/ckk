@@ -71,7 +71,6 @@ private:
     fcitx::Instance *instance_;
     CkkClient client_;
     fcitx::FactoryFor<CkkState> factory_;
-    uint64_t nextSessionSeq_ = 1;
 };
 
 class CkkFactory : public fcitx::AddonFactory {

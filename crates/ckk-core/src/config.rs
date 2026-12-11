@@ -166,10 +166,25 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
 
 pub fn default_socket_path() -> PathBuf {
     if let Ok(path) = std::env::var("CKK_SOCKET") {
-        return PathBuf::from(path);
+        if !path.is_empty() {
+            return PathBuf::from(path);
+        }
     }
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-        return PathBuf::from(runtime_dir).join("ckkd.sock");
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir).join("ckkd.sock");
+        }
     }
-    PathBuf::from("/tmp/ckkd.sock")
+    PathBuf::from(format!("/tmp/ckk-{}", current_uid())).join("ckkd.sock")
+}
+
+fn current_uid() -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata("/proc/self") {
+            return meta.uid();
+        }
+    }
+    0
 }

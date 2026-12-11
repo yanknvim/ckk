@@ -8,6 +8,7 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -24,7 +25,7 @@ std::string CkkClient::socketPath() {
     if (const char *xdg = std::getenv("XDG_RUNTIME_DIR"); xdg && xdg[0]) {
         return std::string(xdg) + "/ckkd.sock";
     }
-    return "/tmp/ckkd.sock";
+    return "/tmp/ckk-" + std::to_string(::geteuid()) + "/ckkd.sock";
 }
 
 void CkkClient::disconnect() {
@@ -32,6 +33,7 @@ void CkkClient::disconnect() {
         ::close(fd_);
         fd_ = -1;
     }
+    readBuf_.clear();
 }
 
 bool CkkClient::tryConnect() {
@@ -93,10 +95,25 @@ void CkkClient::trySpawnDaemon() {
             if (bin && bin[0]) {
                 ::execlp(bin, bin, static_cast<char *>(nullptr));
             }
+#ifdef CKKD_DEFAULT_BIN
+            ::execl(CKKD_DEFAULT_BIN, CKKD_DEFAULT_BIN, static_cast<char *>(nullptr));
+#endif
             ::execlp("ckkd", "ckkd", static_cast<char *>(nullptr));
             ::_exit(127);
         }
         ::_exit(0);
+    } else if (pid > 0) {
+        // Reap the intermediate child so fcitx5 never accumulates zombies.
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+}
+
+void CkkClient::syncConfig() {
+    auto ping = request(nlohmann::json{{"op", "ping"}});
+    if (ping && ping->contains("preview_debounce_ms")) {
+        previewDebounceMs_ = (*ping)["preview_debounce_ms"].get<uint64_t>();
     }
 }
 
@@ -105,12 +122,8 @@ bool CkkClient::ensureConnected() {
         return true;
     }
     if (tryConnect()) {
-        // Query debounce setting on fresh connection.
-        auto ping = request(nlohmann::json{{"op", "ping"}});
-        if (ping && ping->contains("preview_debounce_ms")) {
-            previewDebounceMs_ = (*ping)["preview_debounce_ms"].get<uint64_t>();
-        }
-        return true;
+        syncConfig();
+        return fd_ >= 0;
     }
 
     // Auto-spawn ckkd on demand and retry briefly.
@@ -118,7 +131,8 @@ bool CkkClient::ensureConnected() {
     for (int attempt = 0; attempt < 5; ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         if (tryConnect()) {
-            return true;
+            syncConfig();
+            return fd_ >= 0;
         }
     }
     return false;
@@ -135,6 +149,9 @@ std::optional<nlohmann::json> CkkClient::request(const nlohmann::json &req) {
     size_t sent = 0;
     while (sent < payload.size()) {
         ssize_t n = ::send(fd_, payload.data() + sent, payload.size() - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
         if (n <= 0) {
             disconnect();
             return std::nullopt;
@@ -142,28 +159,31 @@ std::optional<nlohmann::json> CkkClient::request(const nlohmann::json &req) {
         sent += static_cast<size_t>(n);
     }
 
-    std::string line;
-    char ch = 0;
+    char chunk[4096];
     while (true) {
-        ssize_t n = ::recv(fd_, &ch, 1, 0);
+        auto nl = readBuf_.find('\n');
+        if (nl != std::string::npos) {
+            std::string line = readBuf_.substr(0, nl);
+            readBuf_.erase(0, nl + 1);
+            try {
+                return nlohmann::json::parse(line);
+            } catch (...) {
+                return std::nullopt;
+            }
+        }
+        if (readBuf_.size() > 1024 * 1024) {
+            disconnect();
+            return std::nullopt;
+        }
+        ssize_t n = ::recv(fd_, chunk, sizeof(chunk), 0);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
         if (n <= 0) {
             disconnect();
             return std::nullopt;
         }
-        if (ch == '\n') {
-            break;
-        }
-        line.push_back(ch);
-        if (line.size() > 1024 * 1024) {
-            disconnect();
-            return std::nullopt;
-        }
-    }
-
-    try {
-        return nlohmann::json::parse(line);
-    } catch (...) {
-        return std::nullopt;
+        readBuf_.append(chunk, static_cast<size_t>(n));
     }
 }
 

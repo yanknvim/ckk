@@ -12,10 +12,16 @@ include(GNUInstallDirs)
 find_package(Fcitx5Core REQUIRED)
 find_package(nlohmann_json REQUIRED)
 
+set(CKKD_DEFAULT_BIN "" CACHE STRING "Default path to ckkd binary")
+
 add_library(ckk MODULE
     src/ckk_client.cpp
     src/ckk_engine.cpp
 )
+
+if(CKKD_DEFAULT_BIN)
+    target_compile_definitions(ckk PRIVATE CKKD_DEFAULT_BIN="${CKKD_DEFAULT_BIN}")
+endif()
 
 set_target_properties(ckk PROPERTIES PREFIX "")
 

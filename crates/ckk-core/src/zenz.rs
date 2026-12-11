@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_float, c_int};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use thiserror::Error;
 
@@ -22,10 +22,6 @@ pub enum ZenzError {
     ModelNotFound(String),
     #[error("failed to load GGUF model via llama.cpp: {0}")]
     LoadFailed(String),
-    #[error("inference failed")]
-    InferenceFailed,
-    #[error("llama feature is disabled")]
-    Disabled,
 }
 
 /// Build a zenz-v3.2 prompt string with optional profile, left context, and right context.
@@ -122,6 +118,11 @@ mod ffi {
     }
 
     unsafe extern "C" {
+        pub fn ckk_llama_init_backend();
+
+        #[cfg(test)]
+        pub fn ckk_find_stop_byte_offset(buf: *const c_char, len: c_int) -> c_int;
+
         pub fn ckk_llama_load(
             model_path: *const c_char,
             n_ctx: u32,
@@ -184,6 +185,11 @@ impl LlamaZenzConverter {
         }
         let c_path = CString::new(model_path.to_string_lossy().as_bytes())
             .map_err(|_| ZenzError::LoadFailed("invalid model path".to_string()))?;
+
+        static BACKEND_INIT: Once = Once::new();
+        BACKEND_INIT.call_once(|| unsafe {
+            ffi::ckk_llama_init_backend();
+        });
 
         let raw = unsafe {
             ffi::ckk_llama_load(c_path.as_ptr(), cfg.n_ctx, cfg.n_threads as c_int)
@@ -322,5 +328,36 @@ mod tests {
             prompt,
             "\u{EE03}エンジニア\u{EE02}川にかかる\u{EE07}を渡る\u{EE00}ハシ\u{EE01}"
         );
+    }
+
+    #[cfg(feature = "llama")]
+    #[test]
+    fn c_stop_byte_offset_detects_pua_markers_and_newlines() {
+        let with_pua = "狂\u{EE08}次";
+        let off = unsafe {
+            ffi::ckk_find_stop_byte_offset(
+                with_pua.as_ptr() as *const c_char,
+                with_pua.len() as c_int,
+            )
+        };
+        assert_eq!(off as usize, "狂".len());
+
+        let with_nl = "天気\n";
+        let off2 = unsafe {
+            ffi::ckk_find_stop_byte_offset(
+                with_nl.as_ptr() as *const c_char,
+                with_nl.len() as c_int,
+            )
+        };
+        assert_eq!(off2 as usize, "天気".len());
+
+        let clean = "橋";
+        let off3 = unsafe {
+            ffi::ckk_find_stop_byte_offset(
+                clean.as_ptr() as *const c_char,
+                clean.len() as c_int,
+            )
+        };
+        assert_eq!(off3, -1);
     }
 }

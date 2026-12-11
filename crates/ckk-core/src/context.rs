@@ -81,7 +81,7 @@ impl ContextTracker {
     }
 }
 
-fn tail_chars(s: &str, max_chars: usize) -> String {
+pub(crate) fn tail_chars(s: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }

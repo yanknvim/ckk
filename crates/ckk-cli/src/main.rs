@@ -3,6 +3,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -372,11 +373,11 @@ fn render_tui(
 fn run_tui_repl(config: Config, initial_left: String, initial_right: String) -> Result<()> {
     let converter = load_converter_or_fallback(&config);
     let zenz_ok = converter.is_available();
-    let dict = DictionaryManager::load(
+    let dict = Arc::new(RwLock::new(DictionaryManager::load(
         config.resolved_user_dict_path(),
         config.resolved_learning_path(),
         &config.resolved_skk_dicts(),
-    );
+    )));
     let debounce = Duration::from_millis(config.preview_debounce_ms);
     let mut engine = CkkEngine::new(config, dict, converter);
 

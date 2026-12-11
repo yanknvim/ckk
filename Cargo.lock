@@ -123,6 +123,7 @@ dependencies = [
  "anyhow",
  "ckk-core",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "tracing",

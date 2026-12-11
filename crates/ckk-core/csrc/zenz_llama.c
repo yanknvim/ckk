@@ -27,17 +27,14 @@ typedef struct {
     int32_t cached_len;
 } CkkLlamaHandle;
 
-static bool g_backend_initialized = false;
+void ckk_llama_init_backend(void) {
+    llama_log_set(ckk_silent_log, NULL);
+    llama_backend_init();
+}
 
 CkkLlamaHandle *ckk_llama_load(const char *model_path, uint32_t n_ctx, int32_t n_threads) {
     if (!model_path || !model_path[0]) {
         return NULL;
-    }
-
-    if (!g_backend_initialized) {
-        llama_log_set(ckk_silent_log, NULL);
-        llama_backend_init();
-        g_backend_initialized = true;
     }
 
     struct llama_model_params mparams = llama_model_default_params();
@@ -99,34 +96,51 @@ void ckk_llama_free(CkkLlamaHandle *h) {
     free(h);
 }
 
-static bool is_stop_piece(const char *piece, int len) {
-    // Stop on Zenz private-use control markers \uEE00..\uEE07 (UTF-8: EE B8 80 .. EE B8 87)
-    // or newline.
+// Returns byte offset of the first newline or Zenz PUA marker (\uEE00..\uEE0F), or -1 if none.
+int ckk_find_stop_byte_offset(const char *buf, int len) {
     for (int i = 0; i < len; ++i) {
-        if (piece[i] == '\n' || piece[i] == '\r') {
-            return true;
+        if (buf[i] == '\n' || buf[i] == '\r') {
+            return i;
         }
         if (i + 2 < len &&
-            (unsigned char)piece[i] == 0xEE &&
-            (unsigned char)piece[i + 1] == 0xB8 &&
-            (unsigned char)piece[i + 2] >= 0x80 &&
-            (unsigned char)piece[i + 2] <= 0x87) {
-            return true;
+            (unsigned char)buf[i] == 0xEE &&
+            (unsigned char)buf[i + 1] == 0xB8 &&
+            (unsigned char)buf[i + 2] >= 0x80 &&
+            (unsigned char)buf[i + 2] <= 0x8F) {
+            return i;
         }
     }
-    return false;
+    return -1;
 }
 
-static bool is_stop_token(CkkLlamaHandle *h, llama_token tok) {
-    if (llama_vocab_is_eog(h->vocab, tok)) {
+// Checks stop across the tail of prefix + next_tok because Zenz PUA markers split into 3 byte tokens.
+static bool sequence_stops_with(
+    CkkLlamaHandle *h,
+    const llama_token *prefix,
+    int prefix_len,
+    llama_token next_tok
+) {
+    if (llama_vocab_is_eog(h->vocab, next_tok)) {
         return true;
     }
-    char buf[64];
-    int n = llama_token_to_piece(h->vocab, tok, buf, (int)sizeof(buf), 0, false);
-    if (n > 0 && is_stop_piece(buf, n)) {
-        return true;
+    char tail[256];
+    int pos = 0;
+    int start = prefix_len > 3 ? prefix_len - 3 : 0;
+    for (int i = start; i < prefix_len; ++i) {
+        char piece[64];
+        int n = llama_token_to_piece(h->vocab, prefix[i], piece, (int)sizeof(piece), 0, false);
+        if (n > 0 && pos + n < (int)sizeof(tail)) {
+            memcpy(tail + pos, piece, (size_t)n);
+            pos += n;
+        }
     }
-    return false;
+    char piece[64];
+    int n = llama_token_to_piece(h->vocab, next_tok, piece, (int)sizeof(piece), 0, false);
+    if (n > 0 && pos + n < (int)sizeof(tail)) {
+        memcpy(tail + pos, piece, (size_t)n);
+        pos += n;
+    }
+    return ckk_find_stop_byte_offset(tail, pos) >= 0;
 }
 
 static int decode_tokens_to_utf8(
@@ -141,10 +155,13 @@ static int decode_tokens_to_utf8(
         char piece[128];
         int n = llama_token_to_piece(h->vocab, tokens[i], piece, (int)sizeof(piece), 0, false);
         if (n <= 0) continue;
-        if (is_stop_piece(piece, n)) break;
         if (pos + n >= out_cap) break;
         memcpy(out_buf + pos, piece, (size_t)n);
         pos += n;
+    }
+    int stop = ckk_find_stop_byte_offset(out_buf, pos);
+    if (stop >= 0) {
+        pos = stop;
     }
     if (out_cap > 0) {
         out_buf[pos] = '\0';
@@ -172,6 +189,24 @@ static int eval_prompt_cached(
         true,
         true
     );
+    if (n_tok < 0) {
+        // Prompt exceeded CKK_MAX_PROMPT_TOKENS: tokenize full and keep the rightmost tokens
+        // so the reading and output marker at the end are preserved.
+        int32_t needed = -n_tok;
+        llama_token *full = (llama_token *)malloc((size_t)needed * sizeof(llama_token));
+        if (!full) {
+            return -1;
+        }
+        int32_t got = llama_tokenize(h->vocab, prompt_utf8, prompt_len, full, needed, true, true);
+        if (got <= 0) {
+            free(full);
+            return -1;
+        }
+        int32_t keep = got > CKK_MAX_PROMPT_TOKENS ? CKK_MAX_PROMPT_TOKENS : got;
+        memcpy(tokens, full + (got - keep), (size_t)keep * sizeof(llama_token));
+        free(full);
+        n_tok = keep;
+    }
     if (n_tok <= 0) {
         return -1;
     }
@@ -301,7 +336,7 @@ int ckk_llama_greedy(
         float best_lp = -1e30f;
         top_k_logprobs(logits, h->vocab_size, 1, &best_tok, &best_lp);
 
-        if (is_stop_token(h, best_tok)) {
+        if (sequence_stops_with(h, gen, n_gen, best_tok)) {
             break;
         }
 
@@ -411,7 +446,7 @@ int ckk_llama_beam(
     // Step 0: seed initial beams from prompt logits.
     batch.n_tokens = 0;
     for (int i = 0; i < beam_width; ++i) {
-        if (is_stop_token(h, top_toks[i])) {
+        if (sequence_stops_with(h, NULL, 0, top_toks[i])) {
             continue;
         }
         llama_seq_id sid = (llama_seq_id)(1 + n_active);
@@ -459,7 +494,7 @@ int ckk_llama_beam(
                 e->parent_idx = b_idx;
                 e->next_tok = top_toks[k];
                 e->new_score = active[b_idx].score + top_lps[k];
-                e->finishes = is_stop_token(h, top_toks[k]);
+                e->finishes = sequence_stops_with(h, active[b_idx].tokens, active[b_idx].len, top_toks[k]);
             }
         }
 

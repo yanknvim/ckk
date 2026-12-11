@@ -1,15 +1,57 @@
 use std::collections::HashMap;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
+
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
+    SHUTDOWN.store(true, Ordering::SeqCst);
+}
+
+fn install_signal_handlers() {
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handle_shutdown_signal as *const () as usize;
+        // Leave SA_RESTART unset so blocking accept() wakes immediately with EINTR.
+        sa.sa_flags = 0;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+    }
+}
+
+fn ensure_private_socket_dir(parent: &Path) -> Result<()> {
+    fs::create_dir_all(parent)
+        .with_context(|| format!("failed to create socket parent dir: {}", parent.display()))?;
+    let meta = fs::symlink_metadata(parent)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        bail!("socket parent path is not a real directory: {}", parent.display());
+    }
+    let my_uid = unsafe { libc::geteuid() };
+    if meta.uid() != my_uid {
+        bail!(
+            "socket parent dir {} is owned by uid {}, expected {}",
+            parent.display(),
+            meta.uid(),
+            my_uid
+        );
+    }
+    if (meta.mode() & 0o077) != 0 {
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
 
 use ckk_core::config::{default_socket_path, Config};
 use ckk_core::dict::DictionaryManager;
@@ -113,6 +155,7 @@ impl Response {
 
 struct DaemonState {
     config: Config,
+    dict: Arc<RwLock<DictionaryManager>>,
     converter: Arc<dyn NeuralConverter>,
     sessions: HashMap<String, CkkEngine>,
 }
@@ -120,12 +163,11 @@ struct DaemonState {
 impl DaemonState {
     fn session_mut(&mut self, id: &str) -> &mut CkkEngine {
         if !self.sessions.contains_key(id) {
-            let dict = DictionaryManager::load(
-                self.config.resolved_user_dict_path(),
-                self.config.resolved_learning_path(),
-                &self.config.resolved_skk_dicts(),
+            let engine = CkkEngine::new(
+                self.config.clone(),
+                Arc::clone(&self.dict),
+                Arc::clone(&self.converter),
             );
-            let engine = CkkEngine::new(self.config.clone(), dict, Arc::clone(&self.converter));
             self.sessions.insert(id.to_string(), engine);
         }
         self.sessions.get_mut(id).unwrap()
@@ -183,22 +225,13 @@ impl DaemonState {
                 self.sessions.remove(&session);
                 Response::ok_empty()
             }
-            Request::AddDict { reading, surface } => {
-                let mut dict = DictionaryManager::load(
-                    self.config.resolved_user_dict_path(),
-                    self.config.resolved_learning_path(),
-                    &self.config.resolved_skk_dicts(),
-                );
-                match dict.add_user_entry(&reading, &surface) {
-                    Ok(()) => {
-                        for eng in self.sessions.values_mut() {
-                            let _ = eng.add_user_entry(&reading, &surface);
-                        }
-                        Response::ok_empty()
-                    }
+            Request::AddDict { reading, surface } => match self.dict.write() {
+                Ok(mut dict) => match dict.add_user_entry(&reading, &surface) {
+                    Ok(()) => Response::ok_empty(),
                     Err(e) => Response::err(format!("failed to update user dict: {e}")),
-                }
-            }
+                },
+                Err(_) => Response::err("dictionary lock poisoned"),
+            },
         }
     }
 }
@@ -251,22 +284,36 @@ fn main() -> Result<()> {
 
     let socket_path = args.socket.unwrap_or_else(default_socket_path);
     if let Some(parent) = socket_path.parent() {
-        fs::create_dir_all(parent).with_context(|| {
-            format!("failed to create socket parent dir: {}", parent.display())
-        })?;
+        ensure_private_socket_dir(parent)?;
     }
+
+    // Hold an exclusive lockfile so concurrent launches cannot race-delete each other's socket.
+    let lock_path = socket_path.with_extension("sock.lock");
+    let lock_file: File = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("failed to open lockfile: {}", lock_path.display()))?;
+    if lock_file.try_lock().is_err() {
+        warn!(
+            "ckkd is already running for {}, exiting",
+            socket_path.display()
+        );
+        return Ok(());
+    }
+
     if socket_path.exists() {
-        // Check if an existing daemon is already alive.
-        if UnixStream::connect(&socket_path).is_ok() {
-            warn!(
-                "ckkd is already listening on {}, exiting",
-                socket_path.display()
-            );
-            return Ok(());
-        }
         let _ = fs::remove_file(&socket_path);
     }
 
+    install_signal_handlers();
+
+    let dict = Arc::new(RwLock::new(DictionaryManager::load(
+        config.resolved_user_dict_path(),
+        config.resolved_learning_path(),
+        &config.resolved_skk_dicts(),
+    )));
     let converter = load_converter_or_fallback(&config);
     info!(
         "Starting ckkd on {} (zenz_available={})",
@@ -276,18 +323,26 @@ fn main() -> Result<()> {
 
     let listener = UnixListener::bind(&socket_path)
         .with_context(|| format!("failed to bind unix socket: {}", socket_path.display()))?;
+    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("failed to chmod socket: {}", socket_path.display()))?;
 
     let state = Arc::new(Mutex::new(DaemonState {
         config,
+        dict,
         converter,
         sessions: HashMap::new(),
     }));
 
-    for incoming in listener.incoming() {
-        match incoming {
-            Ok(stream) => {
+    while !SHUTDOWN.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
                 let state = Arc::clone(&state);
                 thread::spawn(move || handle_client(stream, state));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                if SHUTDOWN.load(Ordering::SeqCst) {
+                    break;
+                }
             }
             Err(e) => {
                 error!("accept error: {e}");
@@ -295,5 +350,87 @@ fn main() -> Result<()> {
         }
     }
 
+    info!("Shutting down ckkd, removing {}", socket_path.display());
+    let _ = fs::remove_file(&socket_path);
+    drop(lock_file);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ckk_core::zenz::NullConverter;
+
+    #[test]
+    fn socket_sessions_share_dictionary_without_overwriting_each_other() {
+        let dir = std::env::temp_dir().join(format!("ckkd-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let user_path = dir.join("user.jisyo");
+        let learn_path = dir.join("learning.json");
+
+        let mut config = Config::default();
+        config.dictionary.user_dict_path = user_path.to_string_lossy().into_owned();
+        config.dictionary.learning_path = learn_path.to_string_lossy().into_owned();
+
+        let dict = Arc::new(RwLock::new(DictionaryManager::load(
+            user_path.clone(),
+            learn_path.clone(),
+            &[],
+        )));
+        let state = Arc::new(Mutex::new(DaemonState {
+            config,
+            dict,
+            converter: Arc::new(NullConverter),
+            sessions: HashMap::new(),
+        }));
+
+        let (server_sock, mut client_sock) = UnixStream::pair().unwrap();
+        let state_srv = Arc::clone(&state);
+        let srv = thread::spawn(move || handle_client(server_sock, state_srv));
+        let mut reader = BufReader::new(client_sock.try_clone().unwrap());
+
+        let mut rpc = |req: &str| -> serde_json::Value {
+            writeln!(client_sock, "{req}").unwrap();
+            client_sock.flush().unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+
+        assert_eq!(rpc(r#"{"op":"ping"}"#)["ok"], true);
+        assert_eq!(
+            rpc(r#"{"op":"add_dict","reading":"きょう","surface":"今日"}"#)["ok"],
+            true
+        );
+
+        // Session A and Session B both see the shared dictionary entry immediately.
+        for req in [
+            r#"{"op":"key","session":"a","key":{"Char":";"}}"#,
+            r#"{"op":"key","session":"a","key":{"Char":"k"}}"#,
+            r#"{"op":"key","session":"a","key":{"Char":"y"}}"#,
+            r#"{"op":"key","session":"a","key":{"Char":"o"}}"#,
+            r#"{"op":"key","session":"a","key":{"Char":"u"}}"#,
+        ] {
+            assert_eq!(rpc(req)["ok"], true);
+        }
+        let conv = rpc(r#"{"op":"key","session":"a","key":"Space"}"#);
+        assert_eq!(conv["output"]["preedit"]["text"], "▼今日");
+
+        // Adding another word must preserve "きょう" in user.jisyo even with active sessions.
+        assert_eq!(
+            rpc(r#"{"op":"add_dict","reading":"あした","surface":"明日"}"#)["ok"],
+            true
+        );
+        assert_eq!(rpc(r#"{"op":"drop_session","session":"a"}"#)["ok"], true);
+
+        drop(client_sock);
+        drop(reader);
+        srv.join().unwrap();
+
+        let reloaded = DictionaryManager::load(user_path, learn_path, &[]);
+        assert_eq!(reloaded.first_user_match("きょう").unwrap().surface, "今日");
+        assert_eq!(reloaded.first_user_match("あした").unwrap().surface, "明日");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

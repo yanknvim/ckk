@@ -6,7 +6,7 @@ pub mod kana;
 pub mod romaji;
 pub mod zenz;
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
 
 use crate::config::Config;
@@ -37,11 +37,11 @@ pub fn load_converter_or_fallback(config: &Config) -> Arc<dyn NeuralConverter> {
 
 /// Convenience helper to construct an engine from default/specified config.
 pub fn build_engine(config: Config) -> engine::CkkEngine {
-    let dict = DictionaryManager::load(
+    let dict = Arc::new(RwLock::new(DictionaryManager::load(
         config.resolved_user_dict_path(),
         config.resolved_learning_path(),
         &config.resolved_skk_dicts(),
-    );
+    )));
     let converter = load_converter_or_fallback(&config);
     engine::CkkEngine::new(config, dict, converter)
 }
