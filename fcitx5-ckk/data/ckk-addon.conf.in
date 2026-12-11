@@ -1,0 +1,9 @@
+[Addon]
+Name=CKK
+Comment=Complicated Kana to Kanji (SKK-like IME powered by Zenz)
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=ckk
+Type=SharedLibrary
+Configurable=False
+OnDemand=True

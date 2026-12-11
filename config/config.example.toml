@@ -1,0 +1,45 @@
+# CKK configuration (~/.config/ckk/config.toml)
+
+# Sticky shift key to start conversion (▽). Default: ";"
+sticky_shift_key = ";"
+
+# Incremental preview debounce in milliseconds during ▽ input
+preview_debounce_ms = 40
+
+# Show live Zenz candidate preview in the candidate window during ▽
+# Set to false for classic quiet SKK look (prefetch still runs in background)
+show_live_preview = true
+
+[zenz]
+# Path to a zenz-v3.2 GGUF model (e.g., zenz-v3.2-small-gguf Q5_K_M)
+# Download with: ckk-cli download-model
+model_path = "~/.local/share/ckk/models/zenz-v3.2-small-Q5_K_M.gguf"
+
+# Optional user profile injected via \uEE03 (e.g. "ソフトウェアエンジニア")
+profile = ""
+
+# Max characters of left (\uEE02) and right (\uEE07) context
+max_left_context_chars = 64
+max_right_context_chars = 32
+
+# Inference tuning
+n_ctx = 512
+n_threads = 4
+beam_width = 6
+max_gen_tokens = 64
+
+[dictionary]
+# Manual user dictionary (UTF-8 SKK-JISYO format, okuri-nasi keys e.g. "かく /書く/")
+user_dict_path = "~/.local/share/ckk/user.jisyo"
+
+# Automatic learning file (JSON)
+learning_path = "~/.local/share/ckk/learning.json"
+
+# Optional external SKK-JISYO files (UTF-8 or EUC-JP)
+skk_dicts = [
+    # "/usr/share/skk/SKK-JISYO.L",
+]
+
+[romaji]
+# Optional path to a custom romaji table TOML file (overrides/extends built-in table)
+# custom_table_path = "~/.config/ckk/romaji.toml"

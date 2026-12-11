@@ -1,0 +1,12 @@
+[Unit]
+Description=CKK (Complicated Kana to Kanji) Conversion Daemon
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@CKKD_BIN@
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

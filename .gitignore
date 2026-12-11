@@ -1,0 +1,8 @@
+/target
+/fcitx5-ckk/build
+/models/*.gguf
+/.direnv
+result
+result-*
+*.swp
+.DS_Store

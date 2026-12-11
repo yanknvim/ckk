@@ -1,0 +1,7 @@
+[InputMethod]
+Name=CKK
+Icon=fcitx-skk
+Label=あ
+LangCode=ja
+Addon=ckk
+Configurable=False
