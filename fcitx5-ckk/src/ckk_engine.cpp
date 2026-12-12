@@ -37,6 +37,7 @@ private:
 
 std::string modeToLabel(const std::string &mode) {
     if (mode == "Katakana") return "ア";
+    if (mode == "HalfWidthKatakana") return "ｱ";
     if (mode == "Latin") return "A";
     return "あ";
 }

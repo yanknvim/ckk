@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::context::{ContextTracker, ConversionContext};
 use crate::dict::{Candidate, CandidateSource, DictionaryManager};
-use crate::kana::hiragana_to_katakana;
+use crate::kana::{hiragana_to_halfwidth_katakana, hiragana_to_katakana};
 use crate::romaji::{RomajiBuffer, RomajiTable};
 use crate::zenz::NeuralConverter;
 
@@ -13,6 +13,7 @@ use crate::zenz::NeuralConverter;
 pub enum InputMode {
     Hiragana,
     Katakana,
+    HalfWidthKatakana,
     Latin,
 }
 
@@ -187,6 +188,7 @@ impl CkkEngine {
     fn format_direct_kana(&self, hiragana: &str) -> String {
         match self.mode {
             InputMode::Katakana => hiragana_to_katakana(hiragana),
+            InputMode::HalfWidthKatakana => hiragana_to_halfwidth_katakana(hiragana),
             InputMode::Hiragana | InputMode::Latin => hiragana.to_string(),
         }
     }
@@ -308,6 +310,17 @@ impl CkkEngine {
                     }
                     return self.snapshot(false, None, false);
                 }
+                Key::Char('q') | Key::Char('Q') => {
+                    let committed = self.flush_pending_n();
+                    self.romaji.clear();
+                    self.mode = match self.mode {
+                        InputMode::HalfWidthKatakana => InputMode::Hiragana,
+                        InputMode::Hiragana | InputMode::Katakana | InputMode::Latin => {
+                            InputMode::HalfWidthKatakana
+                        }
+                    };
+                    return self.snapshot(true, committed, false);
+                }
                 _ => return self.snapshot(false, None, false),
             }
         }
@@ -376,7 +389,9 @@ impl CkkEngine {
                     let commit = self.flush_pending_n();
                     self.mode = match self.mode {
                         InputMode::Hiragana => InputMode::Katakana,
-                        InputMode::Katakana | InputMode::Latin => InputMode::Hiragana,
+                        InputMode::Katakana | InputMode::HalfWidthKatakana | InputMode::Latin => {
+                            InputMode::Hiragana
+                        }
                     };
                     return self.snapshot(true, commit, false);
                 }
@@ -437,6 +452,19 @@ impl CkkEngine {
         if event.ctrl && matches!(event.key, Key::Char('g') | Key::Char('G')) {
             self.romaji.clear();
             self.state = State::Direct;
+            return self.snapshot(true, None, false);
+        }
+        // Ctrl-q inside ▽ (Kana): convert reading to half-width katakana and commit immediately
+        if event.ctrl && matches!(event.key, Key::Char('q') | Key::Char('Q')) {
+            if matches!(
+                self.state,
+                State::Preedit {
+                    kind: PreeditKind::Kana,
+                    ..
+                }
+            ) {
+                return self.commit_preedit_kana(hiragana_to_halfwidth_katakana);
+            }
             return self.snapshot(true, None, false);
         }
         if event.ctrl {
@@ -557,21 +585,7 @@ impl CkkEngine {
 
         // 'q' inside ▽ converts reading to katakana and commits immediately (Q16=A).
         if ch == 'q' && !shift && (self.romaji.is_empty() || self.romaji.pending() == "n") {
-            let tail_n = self.romaji.flush_n();
-            self.romaji.clear();
-            let reading = match std::mem::replace(&mut self.state, State::Direct) {
-                State::Preedit { mut reading, .. } => {
-                    reading.push_str(&tail_n);
-                    reading
-                }
-                _ => String::new(),
-            };
-            if reading.is_empty() {
-                return self.snapshot(true, None, false);
-            }
-            let katakana = hiragana_to_katakana(&reading);
-            self.context_tracker.push_committed(&katakana);
-            return self.snapshot(true, Some(katakana), false);
+            return self.commit_preedit_kana(hiragana_to_katakana);
         }
 
         // Second Shift / uppercase letter inside ▽: NO okurigana sub-state; append as lowercase (Q18=A).
@@ -598,6 +612,24 @@ impl CkkEngine {
             }
         }
         self.snapshot(true, None, preview_needed)
+    }
+
+    fn commit_preedit_kana(&mut self, convert: fn(&str) -> String) -> EngineOutput {
+        let tail_n = self.romaji.flush_n();
+        self.romaji.clear();
+        let reading = match std::mem::replace(&mut self.state, State::Direct) {
+            State::Preedit { mut reading, .. } => {
+                reading.push_str(&tail_n);
+                reading
+            }
+            _ => String::new(),
+        };
+        if reading.is_empty() {
+            return self.snapshot(true, None, false);
+        }
+        let converted = convert(&reading);
+        self.context_tracker.push_committed(&converted);
+        self.snapshot(true, Some(converted), false)
     }
 
     fn take_preedit_literal(&mut self) -> Option<String> {
@@ -1357,6 +1389,58 @@ mod tests {
             None,
         );
         assert_eq!(engine.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn ctrl_q_toggles_halfwidth_katakana_and_converts_preedit() {
+        let mut engine = new_test_engine();
+        let ctrl_q = KeyEvent {
+            key: Key::Char('q'),
+            shift: false,
+            ctrl: true,
+            alt: false,
+        };
+
+        // Direct mode: Ctrl-q switches Hiragana -> HalfWidthKatakana
+        let out = engine.process_key(&ctrl_q, None, None);
+        assert!(out.consumed);
+        assert_eq!(engine.mode(), InputMode::HalfWidthKatakana);
+
+        let mut evs: Vec<KeyEvent> = "gakkou,.".chars().map(key_char).collect();
+        assert_eq!(type_sequence(&mut engine, &evs), "ｶﾞｯｺｳ､｡");
+
+        // Ctrl-q again flushes pending 'n' as 'ﾝ' and returns to Hiragana
+        engine.process_key(&key_char('k'), None, None);
+        engine.process_key(&key_char('a'), None, None);
+        engine.process_key(&key_char('n'), None, None);
+        let back = engine.process_key(&ctrl_q, None, None);
+        assert_eq!(back.commit.as_deref(), Some("ﾝ"));
+        assert_eq!(engine.mode(), InputMode::Hiragana);
+
+        // From Katakana, Ctrl-q enters HalfWidthKatakana, and 'q' returns to Hiragana
+        engine.process_key(&key_char('q'), None, None);
+        assert_eq!(engine.mode(), InputMode::Katakana);
+        engine.process_key(&ctrl_q, None, None);
+        assert_eq!(engine.mode(), InputMode::HalfWidthKatakana);
+        engine.process_key(&key_char('q'), None, None);
+        assert_eq!(engine.mode(), InputMode::Hiragana);
+
+        // Inside ▽, Ctrl-q converts reading (including trailing 'n') to half-width katakana
+        evs = ";tenki".chars().map(key_char).collect();
+        evs.push(ctrl_q.clone());
+        assert_eq!(type_sequence(&mut engine, &evs), "ﾃﾝｷ");
+        assert_eq!(engine.mode(), InputMode::Hiragana);
+
+        evs = ";kan".chars().map(key_char).collect();
+        evs.push(ctrl_q.clone());
+        assert_eq!(type_sequence(&mut engine, &evs), "ｶﾝ");
+
+        // In Latin mode, Ctrl-q passes through untouched
+        engine.process_key(&key_char('l'), None, None);
+        assert_eq!(engine.mode(), InputMode::Latin);
+        let passthrough = engine.process_key(&ctrl_q, None, None);
+        assert!(!passthrough.consumed);
+        assert_eq!(engine.mode(), InputMode::Latin);
     }
 
     #[test]

@@ -162,6 +162,12 @@ fn parse_key_sequence(seq: &str) -> Result<Vec<KeyEvent>> {
                         ctrl: true,
                         alt: false,
                     },
+                    "C-q" | "Ctrl-q" => KeyEvent {
+                        key: Key::Char('q'),
+                        shift: false,
+                        ctrl: true,
+                        alt: false,
+                    },
                     other => bail!("unknown key tag <{other}>"),
                 };
                 events.push(ev);
@@ -234,6 +240,7 @@ fn mode_badge(mode: InputMode) -> &'static str {
     match mode {
         InputMode::Hiragana => "あ ひらがな",
         InputMode::Katakana => "ア カタカナ",
+        InputMode::HalfWidthKatakana => "ｱ 半角ｶﾅ",
         InputMode::Latin => "A  英数 (Ctrl-jで復帰)",
     }
 }
@@ -281,7 +288,7 @@ fn render_tui(
     execute!(stdout, SetForegroundColor(Color::DarkGrey))?;
     write!(
         stdout,
-        " ;: 変換開始(▽) | Shift+英字: 一時英語 | Space: 変換(▼)/次候補 | x: 前候補 | Tab: 即確定 | Enter: 確定 | q/l//: モード | ←→: カーソル | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
+        " ;: 変換開始(▽) | Shift+英字: 一時英語 | Space: 変換(▼)/次候補 | x: 前候補 | Tab: 即確定 | Enter: 確定 | q/Ctrl-q/l//: モード | ←→: カーソル | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
     )?;
     write!(
         stdout,
