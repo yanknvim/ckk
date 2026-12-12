@@ -74,7 +74,7 @@
 
             meta = with pkgs.lib; {
               description = "SKK-like Japanese IME daemon and CLI powered by Zenz";
-              license = with licenses; [ mit asl20 ];
+              license = licenses.mit;
               platforms = platforms.linux;
               mainProgram = "ckk-cli";
             };
@@ -104,7 +104,7 @@
 
             meta = with pkgs.lib; {
               description = "Fcitx5 frontend addon for CKK";
-              license = with licenses; [ mit asl20 ];
+              license = licenses.mit;
               platforms = platforms.linux;
             };
           };

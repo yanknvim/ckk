@@ -60,4 +60,4 @@ cmake --build fcitx5-ckk/build
 
 ## ライセンス
 
-MIT OR Apache-2.0
+[MIT](./LICENSE)
