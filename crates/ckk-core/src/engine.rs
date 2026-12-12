@@ -127,6 +127,38 @@ impl CkkEngine {
         self.mode
     }
 
+    /// Commit any active composition (converting candidate, preedit text, or pending 'n')
+    /// and return to Direct state. Used by IME frontends when focus/cursor moves mid-composition.
+    pub fn commit_composition(&mut self) -> EngineOutput {
+        let committed = match &self.state {
+            State::Converting { .. } => self.take_converting_selected(),
+            State::Preedit { .. } => self.take_preedit_literal(),
+            State::Direct => {
+                let flushed = self.flush_pending_n();
+                self.romaji.clear();
+                flushed
+            }
+        };
+        self.context_tracker.reset();
+        self.snapshot(true, committed, false)
+    }
+
+    /// Explicitly switch input mode (e.g. from macOS Input Menu or JIS 英数/かな keys),
+    /// committing any active composition cleanly first.
+    pub fn set_mode(&mut self, mode: InputMode) -> EngineOutput {
+        let committed = match &self.state {
+            State::Converting { .. } => self.take_converting_selected(),
+            State::Preedit { .. } => self.take_preedit_literal(),
+            State::Direct => {
+                let flushed = self.flush_pending_n();
+                self.romaji.clear();
+                flushed
+            }
+        };
+        self.mode = mode;
+        self.snapshot(true, committed, false)
+    }
+
     pub fn reset_session(&mut self) {
         self.state = State::Direct;
         self.romaji.clear();
@@ -1465,5 +1497,30 @@ mod tests {
         let sel = engine.select_candidate(0);
         assert_eq!(sel.commit.as_deref(), Some("てん"));
         assert!(dict.read().unwrap().top_learned_for_context("て", "").is_none());
+    }
+
+    #[test]
+    fn set_mode_and_commit_composition_flush_active_state() {
+        let mut engine = new_test_engine();
+
+        for c in ";kyou".chars() {
+            engine.process_key(&key_char(c), None, None);
+        }
+        engine.process_key(&key(Key::Space), None, None);
+        let out = engine.commit_composition();
+        assert_eq!(out.commit.as_deref(), Some("今日"));
+        assert_eq!(out.preedit.text, "");
+
+        for c in ";tenki".chars() {
+            engine.process_key(&key_char(c), None, None);
+        }
+        let switched = engine.set_mode(InputMode::Latin);
+        assert_eq!(switched.commit.as_deref(), Some("てんき"));
+        assert_eq!(switched.mode, InputMode::Latin);
+        assert_eq!(engine.mode(), InputMode::Latin);
+
+        let back = engine.set_mode(InputMode::Katakana);
+        assert_eq!(back.mode, InputMode::Katakana);
+        assert_eq!(type_sequence(&mut engine, &[key_char('a')]), "ア");
     }
 }

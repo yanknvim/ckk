@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="ckk-bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="ckk-stroke" x1="22" y1="30" x2="78" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="ckk-solid" x1="48" y1="44" x2="102" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <clipPath id="ckk-clip-reading">
+      <path d="M 28.5 33 L 73.5 33 Q 78.5 33 76 37.33 L 53.5 76.3 Q 51 80.63 48.5 76.3 L 26 37.33 Q 23.5 33 28.5 33 Z"/>
+    </clipPath>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#ckk-bg)"/>
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
+  <path
+    d="M 28.5 33 L 73.5 33 Q 78.5 33 76 37.33 L 53.5 76.3 Q 51 80.63 48.5 76.3 L 26 37.33 Q 23.5 33 28.5 33 Z"
+    stroke="url(#ckk-stroke)"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 52.5 47 L 101.5 47 Q 106.8 47 104.15 51.59 L 79.65 94.02 Q 77 98.61 74.35 94.02 L 49.85 51.59 Q 47.2 47 52.5 47 Z"
+    fill="url(#ckk-solid)"
+  />
+  <path
+    d="M 52.5 47 L 101.5 47 Q 106.8 47 104.15 51.59 L 79.65 94.02 Q 77 98.61 74.35 94.02 L 49.85 51.59 Q 47.2 47 52.5 47 Z"
+    fill="#FFFFFF"
+    fill-opacity="0.30"
+    clip-path="url(#ckk-clip-reading)"
+  />
+</svg>

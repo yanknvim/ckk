@@ -1,5 +1,7 @@
 /target
 /fcitx5-ckk/build
+/macos-ckk/build
+*.app
 /models/*.gguf
 /.direnv
 result

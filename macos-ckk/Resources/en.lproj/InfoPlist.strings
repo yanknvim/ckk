@@ -1,0 +1,6 @@
+"CFBundleName" = "CKK";
+"CFBundleDisplayName" = "CKK";
+"net.uneu.inputmethod.CKK.hiragana" = "Hiragana (CKK)";
+"net.uneu.inputmethod.CKK.katakana" = "Katakana (CKK)";
+"net.uneu.inputmethod.CKK.halfwidth_katakana" = "Half-width Katakana (CKK)";
+"net.uneu.inputmethod.CKK.latin" = "Alphanumeric (CKK)";

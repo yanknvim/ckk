@@ -99,10 +99,25 @@ impl Default for DictionaryConfig {
 impl Config {
     pub fn default_config_path() -> PathBuf {
         if let Ok(path) = std::env::var("CKK_CONFIG") {
-            return PathBuf::from(path);
+            if !path.is_empty() {
+                return PathBuf::from(path);
+            }
+        }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("ckk").join("config.toml");
+            }
         }
         if let Some(dirs) = BaseDirs::new() {
-            return dirs.config_dir().join("ckk").join("config.toml");
+            let xdg_default = dirs.home_dir().join(".config").join("ckk").join("config.toml");
+            if xdg_default.exists() {
+                return xdg_default;
+            }
+            let platform_default = dirs.config_dir().join("ckk").join("config.toml");
+            if platform_default.exists() {
+                return platform_default;
+            }
+            return xdg_default;
         }
         PathBuf::from("config.toml")
     }
@@ -181,10 +196,10 @@ pub fn default_socket_path() -> PathBuf {
 fn current_uid() -> u32 {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(meta) = std::fs::metadata("/proc/self") {
-            return meta.uid();
-        }
+        unsafe { libc::geteuid() }
     }
-    0
+    #[cfg(not(unix))]
+    {
+        0
+    }
 }

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 100" fill="none">
+  <defs>
+    <linearGradient id="ckk-dk-stroke" x1="16" y1="18" x2="72" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="ckk-dk-solid" x1="42" y1="32" x2="96" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <clipPath id="ckk-dk-clip">
+      <path d="M 20.5 19 L 65.5 19 Q 70.5 19 68 23.33 L 45.5 62.3 Q 43 66.63 40.5 62.3 L 18 23.33 Q 15.5 19 20.5 19 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Prism Shift Mark (▽ → ▼) -->
+  <path
+    d="M 20.5 19 L 65.5 19 Q 70.5 19 68 23.33 L 45.5 62.3 Q 43 66.63 40.5 62.3 L 18 23.33 Q 15.5 19 20.5 19 Z"
+    stroke="url(#ckk-dk-stroke)"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 44.5 33 L 93.5 33 Q 98.8 33 96.15 37.59 L 71.65 80.02 Q 69 84.61 66.35 80.02 L 41.85 37.59 Q 39.2 33 44.5 33 Z"
+    fill="url(#ckk-dk-solid)"
+  />
+  <path
+    d="M 44.5 33 L 93.5 33 Q 98.8 33 96.15 37.59 L 71.65 80.02 Q 69 84.61 66.35 80.02 L 41.85 37.59 Q 39.2 33 44.5 33 Z"
+    fill="#FFFFFF"
+    fill-opacity="0.30"
+    clip-path="url(#ckk-dk-clip)"
+  />
+
+  <!-- Custom Geometric Wordmark: CKK (font-independent paths) -->
+  <g stroke="#F8FAFC" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <!-- C -->
+    <path d="M 157.4 34.4 A 21 21 0 1 0 157.4 65.6"/>
+    <!-- First K -->
+    <line x1="179" y1="29" x2="179" y2="71"/>
+    <line x1="213" y1="29" x2="181" y2="55"/>
+    <line x1="194" y1="45" x2="215" y2="71"/>
+    <!-- Second K -->
+    <line x1="237" y1="29" x2="237" y2="71"/>
+    <line x1="271" y1="29" x2="239" y2="55"/>
+    <line x1="252" y1="45" x2="273" y2="71"/>
+  </g>
+</svg>

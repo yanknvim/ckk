@@ -108,6 +108,7 @@ dependencies = [
  "cc",
  "directories",
  "encoding_rs",
+ "libc",
  "pkg-config",
  "serde",
  "serde_json",

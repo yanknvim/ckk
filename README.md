@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/ckk-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/ckk-logo-light.svg">
+    <img alt="CKK" src="./assets/ckk-logo-light.svg" width="240">
+  </picture>
+</p>
+
 # CKK — Complicated Kana to Kanji conversion program
 
 SKK ライクな即確定リズムと、ニューラルかな漢字変換モデル **Zenz（v3.2）** の前後文脈変換を組み合わせた日本語 IME。
@@ -14,9 +22,11 @@ SKK ライクな即確定リズムと、ニューラルかな漢字変換モデ�
 | パス | 役割 |
 |---|---|
 | `crates/ckk-core` | 状態機械・テーブル駆動ローマ字・4 層辞書マージ・`llama.cpp` Zenz 推論 |
-| `crates/ckkd` | Unix ドメインソケット（`$XDG_RUNTIME_DIR/ckkd.sock`）常駐デーモン |
+| `crates/ckkd` | Unix ドメインソケット（`$XDG_RUNTIME_DIR/ckkd.sock` / `/tmp/ckk-<uid>/ckkd.sock`）常駐デーモン |
 | `crates/ckk-cli` | リアルタイム TUI REPL・単発変換ベンチ・ユーザー辞書登録・モデル取得 CLI |
-| `fcitx5-ckk` | `ckkd` と通信する薄い C++20 `fcitx5` アドオン（自動起動＋安全フォールバック） |
+| `fcitx5-ckk` | `ckkd` と通信する薄い C++20 `fcitx5` アドオン（Linux 向け、自動起動＋安全フォールバック） |
+| `macos-ckk` | `ckkd` と通信する Swift `InputMethodKit` フロントエンド（macOS 向け `CKK.app`、自動起動＋カスタム候補パネル） |
+| `launchd` | macOS `LaunchAgent` テンプレート（`net.uneu.ckkd.plist.in`） |
 | `flake.nix` | NixOS 向け開発シェル＆パッケージ定義 |
 
 ## クイックスタート（NixOS / Nix Flakes）
@@ -38,6 +48,28 @@ cargo build --release --workspace
 cmake -B fcitx5-ckk/build -S fcitx5-ckk -G Ninja
 cmake --build fcitx5-ckk/build
 ```
+
+## クイックスタート（macOS）
+
+前提: Rust ツールチェーン、Xcode Command Line Tools、`llama.cpp`（Homebrew）
+
+```bash
+brew install llama.cpp pkg-config
+
+# 1. テスト＆CKK.app ビルド＋インストール（~/Library/Input Methods/CKK.app と ~/.local/bin/）
+./macos-ckk/build.sh --test --install
+
+# （任意）LaunchAgent で ckkd をログイン時常駐させる場合
+./macos-ckk/build.sh --skip-rust --install --launchd
+
+# 2. zenz-v3.2-small (Q5_K_M) モデルを取得
+~/.local/bin/ckk-cli download-model --variant small
+
+# 3. システム設定 -> キーボード -> テキスト入力「編集…」->「＋」->「日本語」から「CKK」を追加
+```
+
+- `CKK.app` 内に `ckkd` が同梱されており、未起動時は自動起動します（失敗しても入力はそのまま通過する安全フォールバック付き）。
+- JIS キーボードの `英数` / `かな` キー、メニューバーからのモード切替（あ / ア / ｱ / A）、`⌘` / `⌥` ショートカット透過に対応しています。
 
 ## 主なキー操作（v1）
 

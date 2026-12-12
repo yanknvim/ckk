@@ -34,7 +34,8 @@ SKK ライクな即確定リズムと、ニューラルかな漢字変換モデ�
 ## コンポーネント構成
 
 - `crates/ckk-core`: 状態機械・テーブル駆動ローマ字・4 層辞書マージ・Zenz（`llama.cpp`）推論
-- `crates/ckkd`: Unix ドメインソケット（`$XDG_RUNTIME_DIR/ckkd.sock`）常駐デーモン
+- `crates/ckkd`: Unix ドメインソケット（`$XDG_RUNTIME_DIR/ckkd.sock` / `/tmp/ckk-<uid>/ckkd.sock`）常駐デーモン
 - `crates/ckk-cli`: 対話シミュレータ・単発変換・ベンチマーク・語彙登録・モデル取得 CLI
 - `fcitx5-ckk/`: `ckkd` と通信する薄い C++ `fcitx5` アドオン（未起動時自動起動＋安全フォールバック）
+- `macos-ckk/`: `ckkd` と通信する Swift `InputMethodKit` フロントエンド（`CKK.app`、前後文脈取得・デバウンスプレビュー・フローティング候補パネル）
 - `flake.nix`: NixOS 向け開発シェル＆パッケージ定義

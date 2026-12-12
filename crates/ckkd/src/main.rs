@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
@@ -14,16 +15,43 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+static WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
     SHUTDOWN.store(true, Ordering::SeqCst);
+    let fd = WAKE_WRITE_FD.load(Ordering::SeqCst);
+    if fd >= 0 {
+        let byte: u8 = 1;
+        unsafe {
+            let _ = libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
+        }
+    }
+}
+
+fn create_wake_pipe() -> io::Result<(i32, i32)> {
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    for fd in fds {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+            let fd_flags = libc::fcntl(fd, libc::F_GETFD);
+            if fd_flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+    Ok((fds[0], fds[1]))
 }
 
 fn install_signal_handlers() {
     unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
         sa.sa_sigaction = handle_shutdown_signal as *const () as usize;
-        // Leave SA_RESTART unset so blocking accept() wakes immediately with EINTR.
         sa.sa_flags = 0;
         libc::sigemptyset(&mut sa.sa_mask);
         libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
@@ -55,7 +83,7 @@ fn ensure_private_socket_dir(parent: &Path) -> Result<()> {
 
 use ckk_core::config::{default_socket_path, Config};
 use ckk_core::dict::DictionaryManager;
-use ckk_core::engine::{CkkEngine, EngineOutput, Key, KeyEvent};
+use ckk_core::engine::{CkkEngine, EngineOutput, InputMode, Key, KeyEvent};
 use ckk_core::load_converter_or_fallback;
 use ckk_core::zenz::NeuralConverter;
 
@@ -95,6 +123,13 @@ enum Request {
     Select {
         session: String,
         index: usize,
+    },
+    SetMode {
+        session: String,
+        mode: InputMode,
+    },
+    Commit {
+        session: String,
     },
     Reset {
         session: String,
@@ -215,6 +250,16 @@ impl DaemonState {
                 let out = eng.select_candidate(index);
                 Response::ok_output(out)
             }
+            Request::SetMode { session, mode } => {
+                let eng = self.session_mut(&session);
+                let out = eng.set_mode(mode);
+                Response::ok_output(out)
+            }
+            Request::Commit { session } => {
+                let eng = self.session_mut(&session);
+                let out = eng.commit_composition();
+                Response::ok_output(out)
+            }
             Request::Reset { session } => {
                 if let Some(eng) = self.sessions.get_mut(&session) {
                     eng.reset_session();
@@ -307,6 +352,9 @@ fn main() -> Result<()> {
         let _ = fs::remove_file(&socket_path);
     }
 
+    let (wake_read_fd, wake_write_fd) =
+        create_wake_pipe().context("failed to create shutdown wake pipe")?;
+    WAKE_WRITE_FD.store(wake_write_fd, Ordering::SeqCst);
     install_signal_handlers();
 
     let dict = Arc::new(RwLock::new(DictionaryManager::load(
@@ -325,6 +373,9 @@ fn main() -> Result<()> {
         .with_context(|| format!("failed to bind unix socket: {}", socket_path.display()))?;
     fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("failed to chmod socket: {}", socket_path.display()))?;
+    listener
+        .set_nonblocking(true)
+        .context("failed to set listener nonblocking")?;
 
     let state = Arc::new(Mutex::new(DaemonState {
         config,
@@ -333,24 +384,63 @@ fn main() -> Result<()> {
         sessions: HashMap::new(),
     }));
 
+    let mut poll_fds = [
+        libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake_read_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let state = Arc::clone(&state);
-                thread::spawn(move || handle_client(stream, state));
+        poll_fds[0].revents = 0;
+        poll_fds[1].revents = 0;
+        let ready = unsafe { libc::poll(poll_fds.as_mut_ptr(), 2, -1) };
+        if ready < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-                if SHUTDOWN.load(Ordering::SeqCst) {
-                    break;
+            error!("poll error: {err}");
+            break;
+        }
+        if SHUTDOWN.load(Ordering::SeqCst) || (poll_fds[1].revents & libc::POLLIN) != 0 {
+            break;
+        }
+        if (poll_fds[0].revents & libc::POLLIN) != 0 {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let state = Arc::clone(&state);
+                        thread::spawn(move || handle_client(stream, state));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                        if SHUTDOWN.load(Ordering::SeqCst) {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        error!("accept error: {e}");
+                        break;
+                    }
                 }
-            }
-            Err(e) => {
-                error!("accept error: {e}");
             }
         }
     }
 
     info!("Shutting down ckkd, removing {}", socket_path.display());
+    WAKE_WRITE_FD.store(-1, Ordering::SeqCst);
+    unsafe {
+        libc::close(wake_read_fd);
+        libc::close(wake_write_fd);
+    }
     let _ = fs::remove_file(&socket_path);
     drop(lock_file);
     Ok(())
@@ -415,6 +505,12 @@ mod tests {
         }
         let conv = rpc(r#"{"op":"key","session":"a","key":"Space"}"#);
         assert_eq!(conv["output"]["preedit"]["text"], "▼今日");
+
+        let committed = rpc(r#"{"op":"commit","session":"a"}"#);
+        assert_eq!(committed["output"]["commit"], "今日");
+
+        let switched = rpc(r#"{"op":"set_mode","session":"a","mode":"Katakana"}"#);
+        assert_eq!(switched["output"]["mode"], "Katakana");
 
         // Adding another word must preserve "きょう" in user.jisyo even with active sessions.
         assert_eq!(

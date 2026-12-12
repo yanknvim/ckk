@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ckk-fv-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="ckk-fv-stroke" x1="10" y1="14" x2="39" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="ckk-fv-solid" x1="24" y1="22" x2="52" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <clipPath id="ckk-fv-clip">
+      <path d="M 14.25 16.5 L 36.75 16.5 Q 39.25 16.5 38 18.66 L 26.75 38.15 Q 25.5 40.31 24.25 38.15 L 13 18.66 Q 11.75 16.5 14.25 16.5 Z"/>
+    </clipPath>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#ckk-fv-bg)"/>
+  <path
+    d="M 14.25 16.5 L 36.75 16.5 Q 39.25 16.5 38 18.66 L 26.75 38.15 Q 25.5 40.31 24.25 38.15 L 13 18.66 Q 11.75 16.5 14.25 16.5 Z"
+    stroke="url(#ckk-fv-stroke)"
+    stroke-width="4"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 26.25 23.5 L 50.75 23.5 Q 53.4 23.5 52.08 25.8 L 39.83 47.01 Q 38.5 49.3 37.18 47.01 L 24.93 25.8 Q 23.6 23.5 26.25 23.5 Z"
+    fill="url(#ckk-fv-solid)"
+  />
+  <path
+    d="M 26.25 23.5 L 50.75 23.5 Q 53.4 23.5 52.08 25.8 L 39.83 47.01 Q 38.5 49.3 37.18 47.01 L 24.93 25.8 Q 23.6 23.5 26.25 23.5 Z"
+    fill="#FFFFFF"
+    fill-opacity="0.30"
+    clip-path="url(#ckk-fv-clip)"
+  />
+</svg>

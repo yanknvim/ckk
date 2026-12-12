@@ -1,6 +1,6 @@
 [InputMethod]
 Name=CKK
-Icon=fcitx-skk
+Icon=fcitx-ckk
 Label=あ
 LangCode=ja
 Addon=ckk
