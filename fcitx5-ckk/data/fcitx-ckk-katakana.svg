@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="fcitx-ckk-katakana-bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0C4A6E"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#fcitx-ckk-katakana-bg)"/>
+  <rect x="6" y="6" width="116" height="116" rx="26" stroke="#38BDF8" stroke-opacity="0.60" stroke-width="4"/>
+  <path d="M26 27.3 L96.22 27.3 L102 32.18 Q99.49 41.55 95.46 47.82 Q87.88 59.7 72.78 65.57 L67.14 57.86 Q77.58 54.72 84.48 46.61 Q88.56 41.82 90.17 36.49 L26 36.49 Z M54.72 46.66 L64.99 46.66 L64.99 54.37 Q64.99 71.71 61.13 81.16 Q56.25 93.17 42.13 100.7 L34.74 92.9 Q44.46 88.29 48.94 81.88 Q52.39 76.91 53.47 71.35 Q54.72 64.99 54.72 54.28 Z" fill="#F8FAFC"/>
+</svg>

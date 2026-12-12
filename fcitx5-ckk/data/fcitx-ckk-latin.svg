@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="fcitx-ckk-latin-bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#fcitx-ckk-latin-bg)"/>
+  <rect x="6" y="6" width="116" height="116" rx="26" stroke="#94A3B8" stroke-opacity="0.55" stroke-width="4"/>
+  <path d="M38.91 102 L56.32 26 L71.57 26 L89.09 102 L76.97 102 L73.17 83.62 L54.83 83.62 L51.03 102 Z M56.99 72.99 L71.01 72.99 L66.85 52.55 Q65.77 47.46 65.03 43.33 Q64.28 39.2 63.97 37.35 Q63.72 39.2 62.95 43.33 Q62.18 47.46 61.15 52.45 Z" fill="#F8FAFC"/>
+</svg>

@@ -56,12 +56,20 @@ install(
     DESTINATION "${FCITX_INSTALL_PKGDATADIR}/inputmethod"
     RENAME "ckk.conf"
 )
-install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/fcitx-ckk.svg"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+foreach(icon_name
+    fcitx-ckk
+    fcitx-ckk-hiragana
+    fcitx-ckk-katakana
+    fcitx-ckk-halfwidth-katakana
+    fcitx-ckk-latin
 )
-install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/fcitx-ckk.svg"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-    RENAME "org.fcitx.Fcitx5.fcitx-ckk.svg"
-)
+    install(
+        FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/${icon_name}.svg"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+    )
+    install(
+        FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/${icon_name}.svg"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+        RENAME "org.fcitx.Fcitx5.${icon_name}.svg"
+    )
+endforeach()

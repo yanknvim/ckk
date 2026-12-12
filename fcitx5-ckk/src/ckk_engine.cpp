@@ -1,13 +1,17 @@
 #include "ckk_engine.hpp"
 
+#include <array>
+
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/statusarea.h>
 #include <fcitx/surroundingtext.h>
 #include <fcitx/text.h>
+#include <fcitx/userinterfacemanager.h>
 
 namespace ckk {
 
@@ -35,12 +39,120 @@ private:
     int index_;
 };
 
-std::string modeToLabel(const std::string &mode) {
-    if (mode == "Katakana") return "ア";
-    if (mode == "HalfWidthKatakana") return "ｱ";
-    if (mode == "Latin") return "A";
-    return "あ";
+struct ModeInfo {
+    const char *wireName;
+    const char *label;
+    const char *description;
+    const char *menuLabel;
+    const char *iconName;
+    const char *actionName;
+};
+
+constexpr std::array<CkkMode, 4> kAllModes = {
+    CkkMode::Hiragana,
+    CkkMode::Katakana,
+    CkkMode::HalfWidthKatakana,
+    CkkMode::Latin,
+};
+
+const ModeInfo &modeInfo(CkkMode mode) {
+    static constexpr ModeInfo kHiragana{
+        "Hiragana",
+        "あ",
+        "ひらがな",
+        "ひらがな (あ)",
+        "fcitx-ckk-hiragana",
+        "ckk-input-mode-hiragana",
+    };
+    static constexpr ModeInfo kKatakana{
+        "Katakana",
+        "ア",
+        "カタカナ",
+        "カタカナ (ア)",
+        "fcitx-ckk-katakana",
+        "ckk-input-mode-katakana",
+    };
+    static constexpr ModeInfo kHalfWidthKatakana{
+        "HalfWidthKatakana",
+        "ｱ",
+        "半角カタカナ",
+        "半角カタカナ (ｱ)",
+        "fcitx-ckk-halfwidth-katakana",
+        "ckk-input-mode-halfwidth-katakana",
+    };
+    static constexpr ModeInfo kLatin{
+        "Latin",
+        "A",
+        "英数",
+        "英数 (A)",
+        "fcitx-ckk-latin",
+        "ckk-input-mode-latin",
+    };
+    switch (mode) {
+    case CkkMode::Katakana:
+        return kKatakana;
+    case CkkMode::HalfWidthKatakana:
+        return kHalfWidthKatakana;
+    case CkkMode::Latin:
+        return kLatin;
+    case CkkMode::Hiragana:
+    default:
+        return kHiragana;
+    }
 }
+
+CkkMode parseMode(const std::string &mode) {
+    if (mode == "Katakana") return CkkMode::Katakana;
+    if (mode == "HalfWidthKatakana") return CkkMode::HalfWidthKatakana;
+    if (mode == "Latin") return CkkMode::Latin;
+    return CkkMode::Hiragana;
+}
+
+class CkkModeAction : public fcitx::Action {
+public:
+    explicit CkkModeAction(CkkEngine *engine) : engine_(engine) {}
+
+    std::string shortText(fcitx::InputContext *ic) const override {
+        return modeInfo(engine_->modeFor(ic)).label;
+    }
+
+    std::string longText(fcitx::InputContext *ic) const override {
+        return modeInfo(engine_->modeFor(ic)).description;
+    }
+
+    std::string icon(fcitx::InputContext *ic) const override {
+        return modeInfo(engine_->modeFor(ic)).iconName;
+    }
+
+private:
+    CkkEngine *engine_;
+};
+
+class CkkModeSubAction : public fcitx::SimpleAction {
+public:
+    CkkModeSubAction(CkkEngine *engine, CkkMode mode)
+        : engine_(engine), mode_(mode) {
+        const auto &info = modeInfo(mode);
+        setShortText(info.menuLabel);
+        setLongText(info.description);
+        setIcon(info.iconName);
+        setCheckable(true);
+    }
+
+    bool isChecked(fcitx::InputContext *ic) const override {
+        return engine_->modeFor(ic) == mode_;
+    }
+
+    void activate(fcitx::InputContext *ic) override {
+        if (ic) {
+            engine_->setMode(ic, mode_);
+        }
+    }
+
+private:
+    CkkEngine *engine_;
+    CkkMode mode_;
+};
 
 } // namespace
 
@@ -75,10 +187,28 @@ CkkEngine::CkkEngine(fcitx::Instance *instance)
           return new CkkState(this, &ic);
       }) {
     instance_->inputContextManager().registerProperty("ckkState", &factory_);
+
+    modeMenu_ = std::make_unique<fcitx::Menu>();
+    auto &uiManager = instance_->userInterfaceManager();
+    for (CkkMode mode : kAllModes) {
+        auto sub = std::make_unique<CkkModeSubAction>(this, mode);
+        uiManager.registerAction(modeInfo(mode).actionName, sub.get());
+        modeMenu_->addAction(sub.get());
+        modeSubActions_.push_back(std::move(sub));
+    }
+
+    modeAction_ = std::make_unique<CkkModeAction>(this);
+    modeAction_->setMenu(modeMenu_.get());
+    uiManager.registerAction("ckk-input-mode", modeAction_.get());
 }
 
 void CkkEngine::activate(const fcitx::InputMethodEntry &,
-                         fcitx::InputContextEvent &) {}
+                         fcitx::InputContextEvent &event) {
+    auto *ic = event.inputContext();
+    ic->statusArea().addAction(fcitx::StatusGroup::InputMethod,
+                               modeAction_.get());
+    updateModeUI(ic);
+}
 
 void CkkEngine::deactivate(const fcitx::InputMethodEntry &entry,
                            fcitx::InputContextEvent &event) {
@@ -101,10 +231,51 @@ void CkkEngine::reset(const fcitx::InputMethodEntry &,
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 
+std::string CkkEngine::subMode(const fcitx::InputMethodEntry &,
+                               fcitx::InputContext &inputContext) {
+    return modeInfo(modeFor(&inputContext)).description;
+}
+
+std::string CkkEngine::subModeIconImpl(const fcitx::InputMethodEntry &,
+                                       fcitx::InputContext &inputContext) {
+    return modeInfo(modeFor(&inputContext)).iconName;
+}
+
 std::string CkkEngine::subModeLabelImpl(const fcitx::InputMethodEntry &,
                                         fcitx::InputContext &inputContext) {
-    auto *state = inputContext.propertyFor(&factory_);
-    return state->modeLabel();
+    return modeInfo(modeFor(&inputContext)).label;
+}
+
+CkkMode CkkEngine::modeFor(fcitx::InputContext *ic) const {
+    if (!ic) {
+        return CkkMode::Hiragana;
+    }
+    return ic->propertyFor(&factory_)->mode();
+}
+
+void CkkEngine::updateModeUI(fcitx::InputContext *ic) {
+    if (!ic) {
+        return;
+    }
+    modeAction_->update(ic);
+    for (const auto &action : modeSubActions_) {
+        action->update(ic);
+    }
+    ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+}
+
+void CkkEngine::setMode(fcitx::InputContext *ic, CkkMode mode) {
+    auto *state = ic->propertyFor(&factory_);
+    state->cancelPreview();
+    auto resp = client_.request(nlohmann::json{
+        {"op", "set_mode"},
+        {"session", state->sessionId()},
+        {"mode", modeInfo(mode).wireName},
+    });
+    if (!resp || !resp->value("ok", false) || !resp->contains("output")) {
+        return;
+    }
+    applyOutput(ic, state, (*resp)["output"]);
 }
 
 void CkkEngine::dropSession(const std::string &sessionId) {
@@ -252,11 +423,12 @@ void CkkEngine::selectCandidate(fcitx::InputContext *ic, int index) {
 
 void CkkEngine::applyOutput(fcitx::InputContext *ic, CkkState *state,
                             const nlohmann::json &output) {
+    bool modeChanged = false;
     if (output.contains("mode") && output["mode"].is_string()) {
-        std::string newLabel = modeToLabel(output["mode"].get<std::string>());
-        if (newLabel != state->modeLabel()) {
-            state->setModeLabel(newLabel);
-            ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+        CkkMode newMode = parseMode(output["mode"].get<std::string>());
+        if (newMode != state->mode()) {
+            state->setMode(newMode);
+            modeChanged = true;
         }
     }
 
@@ -270,11 +442,13 @@ void CkkEngine::applyOutput(fcitx::InputContext *ic, CkkState *state,
     auto &panel = ic->inputPanel();
     panel.reset();
 
+    bool hasPreedit = false;
     if (output.contains("preedit") && output["preedit"].is_object()) {
         const auto &pe = output["preedit"];
         std::string text = pe.value("text", std::string());
         int cursor = pe.value("cursor_bytes", static_cast<int>(text.size()));
         if (!text.empty()) {
+            hasPreedit = true;
             fcitx::Text preedit;
             preedit.append(text, fcitx::TextFormatFlag::Underline);
             preedit.setCursor(cursor);
@@ -286,10 +460,12 @@ void CkkEngine::applyOutput(fcitx::InputContext *ic, CkkState *state,
         }
     }
 
+    bool hasCandidates = false;
     if (output.contains("candidates") && output["candidates"].is_object()) {
         const auto &cands = output["candidates"];
         if (cands.contains("items") && cands["items"].is_array() &&
             !cands["items"].empty()) {
+            hasCandidates = true;
             auto list = std::make_unique<fcitx::CommonCandidateList>();
             list->setPageSize(9);
             list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
@@ -315,6 +491,13 @@ void CkkEngine::applyOutput(fcitx::InputContext *ic, CkkState *state,
 
     ic->updatePreedit();
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+
+    if (modeChanged) {
+        updateModeUI(ic);
+        if (!hasPreedit && !hasCandidates) {
+            instance_->showInputMethodInformation(ic);
+        }
+    }
 
     if (output.value("preview_needed", false)) {
         state->schedulePreview(client_.previewDebounceMs());
