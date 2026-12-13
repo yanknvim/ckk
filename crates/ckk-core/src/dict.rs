@@ -111,11 +111,21 @@ impl DictionaryManager {
                 "reading must be non-empty and contain no whitespace",
             ));
         }
-        if surface.is_empty() || surface.chars().any(|c| matches!(c, '/' | ';' | '\n' | '\r')) {
+        if surface.is_empty()
+            || surface
+                .chars()
+                .any(|c| matches!(c, '/' | ';' | '\n' | '\r'))
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "surface must be non-empty and must not contain '/', ';', or newlines",
             ));
+        }
+
+        // Reload from disk first: the file may have been hand-edited since startup,
+        // and rewriting from our stale in-memory copy would silently revert those edits.
+        if let Ok(parsed) = parse_skk_jisyo_file(&self.user_dict_path) {
+            self.user_entries = parsed;
         }
 
         let entry = self.user_entries.entry(reading.to_string()).or_default();
@@ -159,7 +169,11 @@ impl DictionaryManager {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
-        let list = self.learning.entries.entry(reading.to_string()).or_default();
+        let list = self
+            .learning
+            .entries
+            .entry(reading.to_string())
+            .or_default();
         if let Some(existing) = list
             .iter_mut()
             .find(|e| e.surface == surface && e.context_tail == tail)
@@ -429,6 +443,35 @@ mod tests {
     }
 
     #[test]
+    fn add_user_entry_preserves_hand_edits_on_disk() {
+        let dir = std::env::temp_dir().join(format!("ckk-dict-reload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let user_path = dir.join("user.jisyo");
+        let learn_path = dir.join("learning.json");
+
+        let mut mgr = DictionaryManager::load(user_path.clone(), learn_path.clone(), &[]);
+        mgr.add_user_entry("きょう", "今日").unwrap();
+
+        // Simulate a text editor changing the file after the manager (daemon) started.
+        fs::write(&user_path, ";; okuri-nasi entries.\nてすと /テスト/\n").unwrap();
+
+        mgr.add_user_entry("あした", "明日").unwrap();
+
+        // The hand edit survives the daemon-side rewrite.
+        assert_eq!(mgr.first_user_match("てすと").unwrap().surface, "テスト");
+        assert_eq!(mgr.first_user_match("あした").unwrap().surface, "明日");
+
+        let reloaded = DictionaryManager::load(user_path, learn_path, &[]);
+        assert_eq!(
+            reloaded.first_user_match("てすと").unwrap().surface,
+            "テスト"
+        );
+        assert_eq!(reloaded.first_user_match("あした").unwrap().surface, "明日");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn user_dict_validates_delimiters_and_persists_atomically() {
         let dir = std::env::temp_dir().join(format!("ckk-dict-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -447,7 +490,10 @@ mod tests {
         let reloaded = DictionaryManager::load(user_path, learn_path, &[]);
         assert_eq!(reloaded.first_user_match("きょう").unwrap().surface, "今日");
         assert_eq!(
-            reloaded.top_learned_for_context("はし", "ご飯を").unwrap().surface,
+            reloaded
+                .top_learned_for_context("はし", "ご飯を")
+                .unwrap()
+                .surface,
             "箸"
         );
         let merged = reloaded.merge_candidates("はし", "ご飯を", vec![("橋".into(), -0.1)]);
