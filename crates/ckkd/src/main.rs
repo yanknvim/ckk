@@ -338,6 +338,7 @@ fn main() -> Result<()> {
         .create(true)
         .read(true)
         .write(true)
+        .truncate(false)
         .open(&lock_path)
         .with_context(|| format!("failed to open lockfile: {}", lock_path.display()))?;
     if lock_file.try_lock().is_err() {

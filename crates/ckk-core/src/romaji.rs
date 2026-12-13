@@ -303,18 +303,18 @@ impl RomajiTable {
         if !path.exists() {
             return base;
         }
-        if let Ok(content) = std::fs::read_to_string(path) {
-            if let Ok(custom) = toml::from_str::<CustomRomajiFile>(&content) {
-                let mut map = if custom.replace {
-                    HashMap::new()
-                } else {
-                    base.map
-                };
-                for (k, v) in custom.table {
-                    map.insert(k, v);
-                }
-                base = Self::from_map(map);
+        if let Ok(content) = std::fs::read_to_string(path)
+            && let Ok(custom) = toml::from_str::<CustomRomajiFile>(&content)
+        {
+            let mut map = if custom.replace {
+                HashMap::new()
+            } else {
+                base.map
+            };
+            for (k, v) in custom.table {
+                map.insert(k, v);
             }
+            base = Self::from_map(map);
         }
         base
     }

@@ -98,15 +98,15 @@ impl Default for DictionaryConfig {
 
 impl Config {
     pub fn default_config_path() -> PathBuf {
-        if let Ok(path) = std::env::var("CKK_CONFIG") {
-            if !path.is_empty() {
-                return PathBuf::from(path);
-            }
+        if let Ok(path) = std::env::var("CKK_CONFIG")
+            && !path.is_empty()
+        {
+            return PathBuf::from(path);
         }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-            if !xdg.is_empty() {
-                return PathBuf::from(xdg).join("ckk").join("config.toml");
-            }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg).join("ckk").join("config.toml");
         }
         if let Some(dirs) = BaseDirs::new() {
             let xdg_default = dirs.home_dir().join(".config").join("ckk").join("config.toml");
@@ -171,24 +171,24 @@ impl Config {
 }
 
 pub fn expand_tilde(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/") {
-        if let Some(dirs) = BaseDirs::new() {
-            return dirs.home_dir().join(rest);
-        }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(dirs) = BaseDirs::new()
+    {
+        return dirs.home_dir().join(rest);
     }
     PathBuf::from(raw)
 }
 
 pub fn default_socket_path() -> PathBuf {
-    if let Ok(path) = std::env::var("CKK_SOCKET") {
-        if !path.is_empty() {
-            return PathBuf::from(path);
-        }
+    if let Ok(path) = std::env::var("CKK_SOCKET")
+        && !path.is_empty()
+    {
+        return PathBuf::from(path);
     }
-    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-        if !runtime_dir.is_empty() {
-            return PathBuf::from(runtime_dir).join("ckkd.sock");
-        }
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR")
+        && !runtime_dir.is_empty()
+    {
+        return PathBuf::from(runtime_dir).join("ckkd.sock");
     }
     PathBuf::from(format!("/tmp/ckk-{}", current_uid())).join("ckkd.sock")
 }

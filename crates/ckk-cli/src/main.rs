@@ -116,64 +116,64 @@ fn parse_key_sequence(seq: &str) -> Result<Vec<KeyEvent>> {
     let mut i = 0;
 
     while i < chars.len() {
-        if chars[i] == '<' {
-            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == '>') {
-                let tag: String = chars[i + 1..i + 1 + end_rel].iter().collect();
-                let ev = match tag.as_str() {
-                    "Space" | "SPC" | "space" => KeyEvent {
-                        key: Key::Space,
-                        shift: false,
-                        ctrl: false,
-                        alt: false,
-                    },
-                    "Enter" | "CR" | "Ret" | "enter" => KeyEvent {
-                        key: Key::Enter,
-                        shift: false,
-                        ctrl: false,
-                        alt: false,
-                    },
-                    "Tab" | "tab" => KeyEvent {
-                        key: Key::Tab,
-                        shift: false,
-                        ctrl: false,
-                        alt: false,
-                    },
-                    "BS" | "Backspace" | "bs" => KeyEvent {
-                        key: Key::Backspace,
-                        shift: false,
-                        ctrl: false,
-                        alt: false,
-                    },
-                    "Esc" | "Escape" | "esc" => KeyEvent {
-                        key: Key::Escape,
-                        shift: false,
-                        ctrl: false,
-                        alt: false,
-                    },
-                    "C-j" | "Ctrl-j" => KeyEvent {
-                        key: Key::Char('j'),
-                        shift: false,
-                        ctrl: true,
-                        alt: false,
-                    },
-                    "C-g" | "Ctrl-g" => KeyEvent {
-                        key: Key::Char('g'),
-                        shift: false,
-                        ctrl: true,
-                        alt: false,
-                    },
-                    "C-q" | "Ctrl-q" => KeyEvent {
-                        key: Key::Char('q'),
-                        shift: false,
-                        ctrl: true,
-                        alt: false,
-                    },
-                    other => bail!("unknown key tag <{other}>"),
-                };
-                events.push(ev);
-                i += end_rel + 2;
-                continue;
-            }
+        if chars[i] == '<'
+            && let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == '>')
+        {
+            let tag: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+            let ev = match tag.as_str() {
+                "Space" | "SPC" | "space" => KeyEvent {
+                    key: Key::Space,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                },
+                "Enter" | "CR" | "Ret" | "enter" => KeyEvent {
+                    key: Key::Enter,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                },
+                "Tab" | "tab" => KeyEvent {
+                    key: Key::Tab,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                },
+                "BS" | "Backspace" | "bs" => KeyEvent {
+                    key: Key::Backspace,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                },
+                "Esc" | "Escape" | "esc" => KeyEvent {
+                    key: Key::Escape,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                },
+                "C-j" | "Ctrl-j" => KeyEvent {
+                    key: Key::Char('j'),
+                    shift: false,
+                    ctrl: true,
+                    alt: false,
+                },
+                "C-g" | "Ctrl-g" => KeyEvent {
+                    key: Key::Char('g'),
+                    shift: false,
+                    ctrl: true,
+                    alt: false,
+                },
+                "C-q" | "Ctrl-q" => KeyEvent {
+                    key: Key::Char('q'),
+                    shift: false,
+                    ctrl: true,
+                    alt: false,
+                },
+                other => bail!("unknown key tag <{other}>"),
+            };
+            events.push(ev);
+            i += end_rel + 2;
+            continue;
         }
 
         let ch = chars[i];
@@ -489,11 +489,9 @@ fn run_tui_repl(config: Config, initial_left: String, initial_right: String) -> 
                                     right_buf.insert(0, ch);
                                 }
                             }
-                            Key::Right => {
-                                if !right_buf.is_empty() {
-                                    let ch = right_buf.remove(0);
-                                    left_buf.push(ch);
-                                }
+                            Key::Right if !right_buf.is_empty() => {
+                                let ch = right_buf.remove(0);
+                                left_buf.push(ch);
                             }
                             _ => {}
                         }
@@ -536,27 +534,27 @@ fn run_tui_repl(config: Config, initial_left: String, initial_right: String) -> 
                 }
                 _ => {}
             }
-        } else if let Some(dl) = preview_deadline {
-            if Instant::now() >= dl {
-                preview_deadline = None;
-                let t0 = Instant::now();
-                let out = engine.refresh_preview(Some(&left_buf), Some(&right_buf));
-                last_latency_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
-                preedit = out.preedit;
-                candidates = out.candidates;
-                mode = out.mode;
-                render_tui(
-                    &mut stdout,
-                    &left_buf,
-                    &right_buf,
-                    &preedit,
-                    &candidates,
-                    mode,
-                    zenz_ok,
-                    last_latency_ms,
-                    &status_msg,
-                )?;
-            }
+        } else if let Some(dl) = preview_deadline
+            && Instant::now() >= dl
+        {
+            preview_deadline = None;
+            let t0 = Instant::now();
+            let out = engine.refresh_preview(Some(&left_buf), Some(&right_buf));
+            last_latency_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
+            preedit = out.preedit;
+            candidates = out.candidates;
+            mode = out.mode;
+            render_tui(
+                &mut stdout,
+                &left_buf,
+                &right_buf,
+                &preedit,
+                &candidates,
+                mode,
+                zenz_ok,
+                last_latency_ms,
+                &status_msg,
+            )?;
         }
     }
 

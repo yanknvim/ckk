@@ -296,23 +296,24 @@ impl CkkEngine {
         }
 
         // Ctrl-j returns from Latin mode to Hiragana mode (SKK convention).
-        if event.ctrl && matches!(event.key, Key::Char('j') | Key::Char('J')) {
-            if self.mode == InputMode::Latin {
-                self.mode = InputMode::Hiragana;
-                return self.snapshot(true, None, false);
-            }
+        if event.ctrl
+            && matches!(event.key, Key::Char('j') | Key::Char('J'))
+            && self.mode == InputMode::Latin
+        {
+            self.mode = InputMode::Hiragana;
+            return self.snapshot(true, None, false);
         }
 
         // Latin mode passes everything through directly.
         if self.mode == InputMode::Latin {
             if matches!(event.key, Key::Enter | Key::Left | Key::Right | Key::Up | Key::Down) {
                 self.context_tracker.reset();
-            } else if let Key::Char(c) = event.key {
-                if !event.ctrl {
-                    let mut s = String::new();
-                    s.push(c);
-                    self.context_tracker.push_committed(&s);
-                }
+            } else if let Key::Char(c) = event.key
+                && !event.ctrl
+            {
+                let mut s = String::new();
+                s.push(c);
+                self.context_tracker.push_committed(&s);
             }
             return self.snapshot(false, None, false);
         }
@@ -629,19 +630,18 @@ impl CkkEngine {
 
         let produced = self.romaji.push(input_ch);
         let mut preview_needed = false;
-        if !produced.is_empty() {
-            if let State::Preedit {
+        if !produced.is_empty()
+            && let State::Preedit {
                 reading,
                 preview,
                 preview_reading,
                 ..
             } = &mut self.state
-            {
-                reading.push_str(&produced);
-                *preview = None;
-                preview_reading.clear();
-                preview_needed = true;
-            }
+        {
+            reading.push_str(&produced);
+            *preview = None;
+            preview_reading.clear();
+            preview_needed = true;
         }
         self.snapshot(true, None, preview_needed)
     }
@@ -739,8 +739,10 @@ impl CkkEngine {
         }
 
         let abbrev = kind == PreeditKind::Abbrev;
-        let top = if cached_reading == reading && cached_preview.is_some() {
-            cached_preview.unwrap().surface
+        let top = if cached_reading == reading
+            && let Some(preview) = cached_preview
+        {
+            preview.surface
         } else {
             self.preview_top_candidate(&reading, &ctx, abbrev)
                 .map(|c| c.surface)
@@ -789,38 +791,38 @@ impl CkkEngine {
 
         // Fast path: if Stage-1 preview already matched this exact reading, enter ▼ immediately
         // (0ms perceived latency) and lazily expand beam candidates on 2nd Space!
-        if cached_reading == reading {
-            if let Some(first_cand) = cached_preview {
-                let mut initial = vec![first_cand.clone()];
-                // Also include any fast dictionary matches immediately without blocking on beam search.
-                let dict_only = self
-                    .dict
-                    .read()
-                    .map(|d| d.merge_candidates(&reading, &ctx.left, Vec::new()))
-                    .unwrap_or_default();
-                for c in dict_only {
-                    if !initial.iter().any(|x| x.surface == c.surface) {
-                        initial.push(c);
-                    }
+        if cached_reading == reading
+            && let Some(first_cand) = cached_preview
+        {
+            let mut initial = vec![first_cand.clone()];
+            // Also include any fast dictionary matches immediately without blocking on beam search.
+            let dict_only = self
+                .dict
+                .read()
+                .map(|d| d.merge_candidates(&reading, &ctx.left, Vec::new()))
+                .unwrap_or_default();
+            for c in dict_only {
+                if !initial.iter().any(|x| x.surface == c.surface) {
+                    initial.push(c);
                 }
-                if !initial.iter().any(|x| x.surface == reading) {
-                    initial.push(Candidate {
-                        surface: reading.clone(),
-                        annotation: None,
-                        source: CandidateSource::Zenz,
-                    });
-                }
-
-                self.state = State::Converting {
-                    reading,
-                    abbrev,
-                    candidates: initial,
-                    index: 0,
-                    context: ctx,
-                    expanded: !self.converter.is_available(),
-                };
-                return self.snapshot(true, None, false);
             }
+            if !initial.iter().any(|x| x.surface == reading) {
+                initial.push(Candidate {
+                    surface: reading.clone(),
+                    annotation: None,
+                    source: CandidateSource::Zenz,
+                });
+            }
+
+            self.state = State::Converting {
+                reading,
+                abbrev,
+                candidates: initial,
+                index: 0,
+                context: ctx,
+                expanded: !self.converter.is_available(),
+            };
+            return self.snapshot(true, None, false);
         }
 
         // Otherwise run full Stage-2 beam search + 4-layer merge right now.
@@ -900,13 +902,12 @@ impl CkkEngine {
 
         let mut full = self.build_full_candidates(&reading, &ctx, abbrev);
         // Keep the already-shown first candidate at position 0 so cycling to index 1 never repeats it!
-        if let Some(cur) = current_surface {
-            if let Some(pos) = full.iter().position(|c| c.surface == cur) {
-                if pos != 0 {
-                    let item = full.remove(pos);
-                    full.insert(0, item);
-                }
-            }
+        if let Some(cur) = current_surface
+            && let Some(pos) = full.iter().position(|c| c.surface == cur)
+            && pos != 0
+        {
+            let item = full.remove(pos);
+            full.insert(0, item);
         }
 
         if let State::Converting {
@@ -964,10 +965,9 @@ impl CkkEngine {
                 if let State::Converting {
                     candidates, index, ..
                 } = &mut self.state
+                    && !candidates.is_empty()
                 {
-                    if !candidates.is_empty() {
-                        *index = (*index + 1) % candidates.len();
-                    }
+                    *index = (*index + 1) % candidates.len();
                 }
                 self.snapshot(true, None, false)
             }
@@ -980,29 +980,28 @@ impl CkkEngine {
                         *index -= 1;
                     }
                 }
-                if back_to_preedit {
-                    if let State::Converting { reading, abbrev, .. } =
+                if back_to_preedit
+                    && let State::Converting { reading, abbrev, .. } =
                         std::mem::replace(&mut self.state, State::Direct)
-                    {
-                        self.state = State::Preedit {
-                            reading,
-                            kind: if abbrev {
-                                PreeditKind::Abbrev
-                            } else {
-                                PreeditKind::Kana
-                            },
-                            preview: None,
-                            preview_reading: String::new(),
-                        };
-                    }
+                {
+                    self.state = State::Preedit {
+                        reading,
+                        kind: if abbrev {
+                            PreeditKind::Abbrev
+                        } else {
+                            PreeditKind::Kana
+                        },
+                        preview: None,
+                        preview_reading: String::new(),
+                    };
                 }
                 self.snapshot(true, None, false)
             }
             Key::Up => {
-                if let State::Converting { index, .. } = &mut self.state {
-                    if *index > 0 {
-                        *index -= 1;
-                    }
+                if let State::Converting { index, .. } = &mut self.state
+                    && *index > 0
+                {
+                    *index -= 1;
                 }
                 self.snapshot(true, None, false)
             }

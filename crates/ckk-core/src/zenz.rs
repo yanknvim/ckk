@@ -300,12 +300,12 @@ impl NeuralConverter for LlamaZenzConverter {
         let mut out = Vec::with_capacity(count as usize);
         for i in 0..(count as usize) {
             let slot = &flat[i * stride..(i + 1) * stride];
-            if let Ok(cstr) = CStr::from_bytes_until_nul(slot) {
-                if let Ok(raw) = cstr.to_str() {
-                    let s = raw.trim().to_string();
-                    if !s.is_empty() && !s.contains('\u{FFFD}') {
-                        out.push((s, scores[i]));
-                    }
+            if let Ok(cstr) = CStr::from_bytes_until_nul(slot)
+                && let Ok(raw) = cstr.to_str()
+            {
+                let s = raw.trim().to_string();
+                if !s.is_empty() && !s.contains('\u{FFFD}') {
+                    out.push((s, scores[i]));
                 }
             }
         }

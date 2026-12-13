@@ -38,12 +38,14 @@ struct LearningEntry {
     last_used_unix: u64,
 }
 
+pub type SkkJisyoEntries = HashMap<String, Vec<(String, Option<String>)>>;
+
 #[derive(Debug, Clone)]
 pub struct DictionaryManager {
     user_dict_path: PathBuf,
     learning_path: PathBuf,
-    user_entries: HashMap<String, Vec<(String, Option<String>)>>,
-    skk_entries: HashMap<String, Vec<(String, Option<String>)>>,
+    user_entries: SkkJisyoEntries,
+    skk_entries: SkkJisyoEntries,
     learning: LearningDb,
 }
 
@@ -178,10 +180,10 @@ impl DictionaryManager {
             }
         }
 
-        if !self.learning_path.as_os_str().is_empty() {
-            if let Ok(json) = serde_json::to_string_pretty(&self.learning) {
-                let _ = atomic_write(&self.learning_path, json.as_bytes());
-            }
+        if !self.learning_path.as_os_str().is_empty()
+            && let Ok(json) = serde_json::to_string_pretty(&self.learning)
+        {
+            let _ = atomic_write(&self.learning_path, json.as_bytes());
         }
     }
 
@@ -243,10 +245,10 @@ impl DictionaryManager {
         }
 
         // Layer 2: Exact left-context learned match (matches Stage-1 preview rule)
-        if let Some(learned_top) = self.top_learned_for_context(reading, left_context) {
-            if seen.insert(learned_top.surface.clone()) {
-                result.push(learned_top);
-            }
+        if let Some(learned_top) = self.top_learned_for_context(reading, left_context)
+            && seen.insert(learned_top.surface.clone())
+        {
+            result.push(learned_top);
         }
 
         // Layer 2 + 3: Zenz candidates with modest context-aware learning boost.
@@ -311,10 +313,10 @@ impl DictionaryManager {
 }
 
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     fs::write(&tmp, data)?;
@@ -322,9 +324,7 @@ fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Parse an SKK-JISYO file (UTF-8 or EUC-JP), loading okuri-nasi entries.
-pub fn parse_skk_jisyo_file(
-    path: &Path,
-) -> std::io::Result<HashMap<String, Vec<(String, Option<String>)>>> {
+pub fn parse_skk_jisyo_file(path: &Path) -> std::io::Result<SkkJisyoEntries> {
     let bytes = fs::read(path)?;
     let text = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_string(),
@@ -336,8 +336,8 @@ pub fn parse_skk_jisyo_file(
     Ok(parse_skk_jisyo_str(&text))
 }
 
-pub fn parse_skk_jisyo_str(text: &str) -> HashMap<String, Vec<(String, Option<String>)>> {
-    let mut map: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+pub fn parse_skk_jisyo_str(text: &str) -> SkkJisyoEntries {
+    let mut map: SkkJisyoEntries = HashMap::new();
     let mut in_okuri_ari = false;
 
     for raw_line in text.lines() {

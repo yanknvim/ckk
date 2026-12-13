@@ -113,5 +113,9 @@
           default = ckk;
           inherit ckk fcitx5-ckk;
         });
+
+      checks = forAllSystems (system: {
+        inherit (self.packages.${system}) ckk fcitx5-ckk;
+      });
     };
 }
