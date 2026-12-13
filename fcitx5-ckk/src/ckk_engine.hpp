@@ -27,6 +27,7 @@ enum class CkkMode {
     Katakana,
     HalfWidthKatakana,
     Latin,
+    FullWidthLatin,
 };
 
 class CkkState : public fcitx::InputContextProperty {

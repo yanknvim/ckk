@@ -13,6 +13,18 @@ pub fn hiragana_to_katakana(input: &str) -> String {
         .collect()
 }
 
+/// Convert printable ASCII (including space) to full-width characters (SKK 全角英数).
+pub fn ascii_to_fullwidth(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            ' ' => '　',
+            '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 /// Convert hiragana / full-width katakana and Japanese punctuation to JIS X 0201
 /// half-width katakana (preserving other characters).
 pub fn hiragana_to_halfwidth_katakana(input: &str) -> String {
@@ -140,6 +152,12 @@ mod tests {
     fn converts_hiragana_to_katakana() {
         assert_eq!(hiragana_to_katakana("きょうはいい天気"), "キョウハイイ天気");
         assert_eq!(hiragana_to_katakana("ゔぁーっ"), "ヴァーッ");
+    }
+
+    #[test]
+    fn converts_ascii_to_fullwidth() {
+        assert_eq!(ascii_to_fullwidth("Rust 123!"), "Ｒｕｓｔ　１２３！");
+        assert_eq!(ascii_to_fullwidth("abcXYZ~\\"), "ａｂｃＸＹＺ～＼");
     }
 
     #[test]

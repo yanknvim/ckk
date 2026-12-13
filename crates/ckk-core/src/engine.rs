@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::context::{ContextTracker, ConversionContext};
 use crate::dict::{Candidate, CandidateSource, DictionaryManager};
-use crate::kana::{hiragana_to_halfwidth_katakana, hiragana_to_katakana};
+use crate::kana::{ascii_to_fullwidth, hiragana_to_halfwidth_katakana, hiragana_to_katakana};
 use crate::romaji::{RomajiBuffer, RomajiTable};
 use crate::zenz::NeuralConverter;
 
@@ -15,6 +15,7 @@ pub enum InputMode {
     Katakana,
     HalfWidthKatakana,
     Latin,
+    FullWidthLatin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,7 +222,9 @@ impl CkkEngine {
         match self.mode {
             InputMode::Katakana => hiragana_to_katakana(hiragana),
             InputMode::HalfWidthKatakana => hiragana_to_halfwidth_katakana(hiragana),
-            InputMode::Hiragana | InputMode::Latin => hiragana.to_string(),
+            InputMode::Hiragana | InputMode::Latin | InputMode::FullWidthLatin => {
+                hiragana.to_string()
+            }
         }
     }
 
@@ -298,7 +301,7 @@ impl CkkEngine {
         // Ctrl-j returns from Latin mode to Hiragana mode (SKK convention).
         if event.ctrl
             && matches!(event.key, Key::Char('j') | Key::Char('J'))
-            && self.mode == InputMode::Latin
+            && matches!(self.mode, InputMode::Latin | InputMode::FullWidthLatin)
         {
             self.mode = InputMode::Hiragana;
             return self.snapshot(true, None, false);
@@ -319,6 +322,11 @@ impl CkkEngine {
                 self.context_tracker.push_committed(&s);
             }
             return self.snapshot(false, None, false);
+        }
+
+        // Full-width alphanumerics (SKK 全英モード): each key commits a full-width char.
+        if self.mode == InputMode::FullWidthLatin {
+            return self.handle_fullwidth_latin(event);
         }
 
         match &self.state {
@@ -353,9 +361,10 @@ impl CkkEngine {
                     self.romaji.clear();
                     self.mode = match self.mode {
                         InputMode::HalfWidthKatakana => InputMode::Hiragana,
-                        InputMode::Hiragana | InputMode::Katakana | InputMode::Latin => {
-                            InputMode::HalfWidthKatakana
-                        }
+                        InputMode::Hiragana
+                        | InputMode::Katakana
+                        | InputMode::Latin
+                        | InputMode::FullWidthLatin => InputMode::HalfWidthKatakana,
                     };
                     return self.snapshot(true, committed, false);
                 }
@@ -427,9 +436,10 @@ impl CkkEngine {
                     let commit = self.flush_pending_n();
                     self.mode = match self.mode {
                         InputMode::Hiragana => InputMode::Katakana,
-                        InputMode::Katakana | InputMode::HalfWidthKatakana | InputMode::Latin => {
-                            InputMode::Hiragana
-                        }
+                        InputMode::Katakana
+                        | InputMode::HalfWidthKatakana
+                        | InputMode::Latin
+                        | InputMode::FullWidthLatin => InputMode::Hiragana,
                     };
                     return self.snapshot(true, commit, false);
                 }
@@ -450,6 +460,16 @@ impl CkkEngine {
                 }
                 _ => {}
             }
+        }
+
+        // Shift-L enters full-width alphanumerics mode (SKK 全英モード).
+        if shift
+            && matches!(ch, 'l' | 'L')
+            && (self.romaji.is_empty() || self.romaji.pending() == "n")
+        {
+            let commit = self.flush_pending_n();
+            self.mode = InputMode::FullWidthLatin;
+            return self.snapshot(true, commit, false);
         }
 
         // Shift + ASCII letter -> start inline English preedit (e.g. Rust, TypeScript, API).
@@ -474,6 +494,30 @@ impl CkkEngine {
         let out = self.format_direct_kana(&produced);
         self.context_tracker.push_committed(&out);
         self.snapshot(true, Some(out), false)
+    }
+
+    fn handle_fullwidth_latin(&mut self, event: &KeyEvent) -> EngineOutput {
+        match &event.key {
+            // Shift-L toggles back to hiragana.
+            Key::Char('l' | 'L') if event.shift && !event.ctrl => {
+                self.mode = InputMode::Hiragana;
+                self.snapshot(true, None, false)
+            }
+            Key::Char(c) if !event.ctrl => {
+                let committed = ascii_to_fullwidth(&c.to_string());
+                self.context_tracker.push_committed(&committed);
+                self.snapshot(true, Some(committed), false)
+            }
+            Key::Space => {
+                self.context_tracker.push_committed("　");
+                self.snapshot(true, Some("　".to_string()), false)
+            }
+            Key::Enter | Key::Left | Key::Right | Key::Up | Key::Down => {
+                self.context_tracker.reset();
+                self.snapshot(false, None, false)
+            }
+            _ => self.snapshot(false, None, false),
+        }
     }
 
     fn handle_preedit(
@@ -1429,6 +1473,44 @@ mod tests {
             None,
         );
         assert_eq!(engine.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn shift_l_toggles_fullwidth_latin_mode() {
+        let mut engine = new_test_engine();
+
+        let enter = engine.process_key(&key_char('L'), None, None);
+        assert!(enter.consumed);
+        assert_eq!(enter.commit, None);
+        assert_eq!(enter.mode, InputMode::FullWidthLatin);
+        assert_eq!(engine.mode(), InputMode::FullWidthLatin);
+
+        let evs: Vec<KeyEvent> = "Rust 1".chars().map(key_char).collect();
+        assert_eq!(type_sequence(&mut engine, &evs), "Ｒｕｓｔ　１");
+
+        // Shift-L leaves the mode without committing the key itself.
+        let leave = engine.process_key(&key_char('L'), None, None);
+        assert_eq!(leave.mode, InputMode::Hiragana);
+        assert_eq!(leave.commit, None);
+
+        // Ctrl-j also returns to Hiragana.
+        engine.process_key(&key_char('L'), None, None);
+        let ctrl_j = KeyEvent {
+            key: Key::Char('j'),
+            shift: false,
+            ctrl: true,
+            alt: false,
+        };
+        let back = engine.process_key(&ctrl_j, None, None);
+        assert_eq!(back.mode, InputMode::Hiragana);
+        assert_eq!(type_sequence(&mut engine, &[key_char('a')]), "あ");
+
+        // Shift-L while composing ▽ is not a mode switch and appends lowercase 'l'.
+        engine.process_key(&key_char(';'), None, None);
+        engine.process_key(&key_char('k'), None, None);
+        let composing = engine.process_key(&key_char('L'), None, None);
+        assert_eq!(composing.mode, InputMode::Hiragana);
+        assert!(composing.preedit.text.ends_with('l'));
     }
 
     #[test]

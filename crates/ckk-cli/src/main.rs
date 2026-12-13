@@ -6,16 +6,16 @@ use std::process::Command;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::execute;
 use crossterm::style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
-use crossterm::execute;
 
 use ckk_core::build_engine;
-use ckk_core::config::{default_socket_path, Config};
+use ckk_core::config::{Config, default_socket_path};
 use ckk_core::context::ConversionContext;
 use ckk_core::dict::DictionaryManager;
 use ckk_core::engine::{CandidateView, CkkEngine, InputMode, Key, KeyEvent, PreeditView};
@@ -91,10 +91,7 @@ enum Commands {
 #[derive(Debug, Subcommand)]
 enum DictCommands {
     /// Add or promote an entry in the manual user dictionary
-    Add {
-        reading: String,
-        surface: String,
-    },
+    Add { reading: String, surface: String },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -242,6 +239,7 @@ fn mode_badge(mode: InputMode) -> &'static str {
         InputMode::Katakana => "ア カタカナ",
         InputMode::HalfWidthKatakana => "ｱ 半角ｶﾅ",
         InputMode::Latin => "A  英数 (Ctrl-jで復帰)",
+        InputMode::FullWidthLatin => "Ａ 全角英数 (Shift-l/Ctrl-jで復帰)",
     }
 }
 
@@ -288,7 +286,7 @@ fn render_tui(
     execute!(stdout, SetForegroundColor(Color::DarkGrey))?;
     write!(
         stdout,
-        " ;: 変換開始(▽) | Shift+英字: 一時英語 | Space: 変換(▼)/次候補 | x: 前候補 | Tab: 即確定 | Enter: 確定 | q/Ctrl-q/l//: モード | ←→: カーソル | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
+        " ;: 変換開始(▽) | Shift+英字: 一時英語 | Space: 変換(▼)/次候補 | x: 前候補 | Tab: 即確定 | Enter: 確定 | q/Ctrl-q/l/Shift-l: モード | ←→: カーソル | Ctrl-u: クリア | Ctrl-c: 終了\r\n"
     )?;
     write!(
         stdout,
@@ -337,9 +335,15 @@ fn render_tui(
     if !candidates.items.is_empty() {
         execute!(stdout, SetForegroundColor(Color::DarkGrey))?;
         if candidates.is_preview {
-            write!(stdout, "  [ライブプレビュー (Tabで即確定 / Spaceで▼変換)]\r\n")?;
+            write!(
+                stdout,
+                "  [ライブプレビュー (Tabで即確定 / Spaceで▼変換)]\r\n"
+            )?;
         } else {
-            write!(stdout, "  [変換候補 (Space: 次 / x: 前 / 文字入力: 暗黙確定 / BS: ▽へ戻す)]\r\n")?;
+            write!(
+                stdout,
+                "  [変換候補 (Space: 次 / x: 前 / 文字入力: 暗黙確定 / BS: ▽へ戻す)]\r\n"
+            )?;
         }
         execute!(stdout, ResetColor)?;
 
@@ -398,7 +402,9 @@ fn run_tui_repl(config: Config, initial_left: String, initial_right: String) -> 
     let mut mode = engine.mode();
     let mut preview_deadline: Option<Instant> = None;
     let mut last_latency_ms: Option<f64> = None;
-    let mut status_msg = String::from("ヒント: そのまま ;kyou<Space>haii;tenki<Space>desune. と打ってみてください！");
+    let mut status_msg = String::from(
+        "ヒント: そのまま ;kyou<Space>haii;tenki<Space>desune. と打ってみてください！",
+    );
 
     render_tui(
         &mut stdout,

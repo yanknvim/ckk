@@ -106,6 +106,25 @@
 				<key>tsInputModeScriptKey</key>
 				<string>smJapanese</string>
 			</dict>
+			<key>net.uneu.inputmethod.CKK.fullwidth_latin</key>
+			<dict>
+				<key>TISInputSourceID</key>
+				<string>net.uneu.inputmethod.CKK.fullwidth_latin</string>
+				<key>TISIntendedLanguage</key>
+				<string>ja</string>
+				<key>tsInputModeAlternateMenuIconFileKey</key>
+				<string>ckk-fullwidth-latin.tiff</string>
+				<key>tsInputModeDefaultStateKey</key>
+				<false/>
+				<key>tsInputModeIsVisibleKey</key>
+				<true/>
+				<key>tsInputModeMenuIconFileKey</key>
+				<string>ckk-fullwidth-latin.tiff</string>
+				<key>tsInputModePaletteIconFileKey</key>
+				<string>ckk-fullwidth-latin.tiff</string>
+				<key>tsInputModeScriptKey</key>
+				<string>smJapanese</string>
+			</dict>
 			<key>net.uneu.inputmethod.CKK.latin</key>
 			<dict>
 				<key>TISInputSourceID</key>
@@ -131,6 +150,7 @@
 			<string>net.uneu.inputmethod.CKK.hiragana</string>
 			<string>net.uneu.inputmethod.CKK.katakana</string>
 			<string>net.uneu.inputmethod.CKK.halfwidth_katakana</string>
+			<string>net.uneu.inputmethod.CKK.fullwidth_latin</string>
 			<string>net.uneu.inputmethod.CKK.latin</string>
 		</array>
 	</dict>

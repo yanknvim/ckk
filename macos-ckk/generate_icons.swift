@@ -13,6 +13,7 @@ let icons: [(filename: String, glyph: String, fontSize: CGFloat)] = [
     ("ckk-hiragana.tiff", "あ", 11.5),
     ("ckk-katakana.tiff", "ア", 11.5),
     ("ckk-halfwidth-katakana.tiff", "ｱ", 12.0),
+    ("ckk-fullwidth-latin.tiff", "Ａ", 11.5),
     ("ckk-latin.tiff", "A", 12.0),
 ]
 

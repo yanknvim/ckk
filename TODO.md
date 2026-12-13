@@ -22,7 +22,7 @@
 
 1. [ ] 設定・ユーザー辞書のホットリロード（`ckkd` に `reload` RPC / `SIGHUP` を追加し、`macos-ckk` メニュー等から編集後に再起動なしで反映）
 2. [ ] インライン辞書登録（`▼` 末尾または専用キーから `user.jisyo` へ直接登録。あわせて登録済みエントリの削除・一覧手段を検討）
-3. [ ] SKK 補助機能（優先順: ① 候補ラベルキー `a s d f j k l` 等による直接選択［`fcitx5-ckk` / `macos-ckk` UI 連動］→ ② 全角英数 `L` → ③ 数値変換 `#`）
+3. [ ] SKK 補助機能（優先順: ① 候補ラベルキー `a s d f j k l` 等による直接選択［`fcitx5-ckk` / `macos-ckk` UI 連動］→ ② 全角英数 `L`（実装済み）→ ③ 数値変換 `#`）
 4. [ ] Zenz モデル初回自動ダウンロード（モデル未配置の初回起動時に `ckkd` 裏スレッドで `.part` へ取得 → アトミック `rename` → `SwappableConverter` で無停止ホットスワップ。`zenz.auto_download = true` 既定・カスタムパス保護・`flake.nix` で `curl` ラップ・`status` に状態表示）
 
 ## P3: 運用安定性・外部配布・整理（v1.0 向け）

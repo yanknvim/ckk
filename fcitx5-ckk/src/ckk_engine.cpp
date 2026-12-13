@@ -48,11 +48,12 @@ struct ModeInfo {
     const char *actionName;
 };
 
-constexpr std::array<CkkMode, 4> kAllModes = {
+constexpr std::array<CkkMode, 5> kAllModes = {
     CkkMode::Hiragana,
     CkkMode::Katakana,
     CkkMode::HalfWidthKatakana,
     CkkMode::Latin,
+    CkkMode::FullWidthLatin,
 };
 
 const ModeInfo &modeInfo(CkkMode mode) {
@@ -88,6 +89,14 @@ const ModeInfo &modeInfo(CkkMode mode) {
         "fcitx-ckk-latin",
         "ckk-input-mode-latin",
     };
+    static constexpr ModeInfo kFullWidthLatin{
+        "FullWidthLatin",
+        "Ａ",
+        "全角英数",
+        "全角英数 (Ａ)",
+        "fcitx-ckk-latin",
+        "ckk-input-mode-fullwidth-latin",
+    };
     switch (mode) {
     case CkkMode::Katakana:
         return kKatakana;
@@ -95,6 +104,8 @@ const ModeInfo &modeInfo(CkkMode mode) {
         return kHalfWidthKatakana;
     case CkkMode::Latin:
         return kLatin;
+    case CkkMode::FullWidthLatin:
+        return kFullWidthLatin;
     case CkkMode::Hiragana:
     default:
         return kHiragana;
@@ -105,6 +116,7 @@ CkkMode parseMode(const std::string &mode) {
     if (mode == "Katakana") return CkkMode::Katakana;
     if (mode == "HalfWidthKatakana") return CkkMode::HalfWidthKatakana;
     if (mode == "Latin") return CkkMode::Latin;
+    if (mode == "FullWidthLatin") return CkkMode::FullWidthLatin;
     return CkkMode::Hiragana;
 }
 

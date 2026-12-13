@@ -6,6 +6,7 @@ enum CkkInputMode: String, Codable, CaseIterable {
     case hiragana = "Hiragana"
     case katakana = "Katakana"
     case halfWidthKatakana = "HalfWidthKatakana"
+    case fullWidthLatin = "FullWidthLatin"
     case latin = "Latin"
 
     var inputModeID: String {
@@ -16,6 +17,8 @@ enum CkkInputMode: String, Codable, CaseIterable {
             return "net.uneu.inputmethod.CKK.katakana"
         case .halfWidthKatakana:
             return "net.uneu.inputmethod.CKK.halfwidth_katakana"
+        case .fullWidthLatin:
+            return "net.uneu.inputmethod.CKK.fullwidth_latin"
         case .latin:
             return "net.uneu.inputmethod.CKK.latin"
         }
@@ -26,6 +29,7 @@ enum CkkInputMode: String, Codable, CaseIterable {
         case .hiragana: return "あ"
         case .katakana: return "ア"
         case .halfWidthKatakana: return "ｱ"
+        case .fullWidthLatin: return "Ａ"
         case .latin: return "A"
         }
     }
@@ -35,6 +39,7 @@ enum CkkInputMode: String, Codable, CaseIterable {
         case .hiragana: return "ひらがな (あ)"
         case .katakana: return "カタカナ (ア)"
         case .halfWidthKatakana: return "半角カタカナ (ｱ)"
+        case .fullWidthLatin: return "全角英数 (Ａ)"
         case .latin: return "英数 (A)"
         }
     }
@@ -47,6 +52,8 @@ enum CkkInputMode: String, Codable, CaseIterable {
             return .katakana
         case "net.uneu.inputmethod.CKK.halfwidth_katakana":
             return .halfWidthKatakana
+        case "net.uneu.inputmethod.CKK.fullwidth_latin":
+            return .fullWidthLatin
         case "net.uneu.inputmethod.CKK.latin":
             return .latin
         default:
