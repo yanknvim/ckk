@@ -306,7 +306,10 @@ impl CkkEngine {
 
         // Latin mode passes everything through directly.
         if self.mode == InputMode::Latin {
-            if matches!(event.key, Key::Enter | Key::Left | Key::Right | Key::Up | Key::Down) {
+            if matches!(
+                event.key,
+                Key::Enter | Key::Left | Key::Right | Key::Up | Key::Down
+            ) {
                 self.context_tracker.reset();
             } else if let Key::Char(c) = event.key
                 && !event.ctrl
@@ -320,7 +323,9 @@ impl CkkEngine {
 
         match &self.state {
             State::Direct => self.handle_direct(event),
-            State::Preedit { .. } => self.handle_preedit(event, surrounding_left, surrounding_right),
+            State::Preedit { .. } => {
+                self.handle_preedit(event, surrounding_left, surrounding_right)
+            }
             State::Converting { .. } => {
                 self.handle_converting(event, surrounding_left, surrounding_right)
             }
@@ -845,12 +850,9 @@ impl CkkEngine {
         abbrev: bool,
     ) -> Vec<Candidate> {
         let zenz_cands = if self.converter.is_available() {
-            let beam = self.converter.convert_beam(
-                reading,
-                ctx,
-                self.config.zenz.beam_width,
-                abbrev,
-            );
+            let beam =
+                self.converter
+                    .convert_beam(reading, ctx, self.config.zenz.beam_width, abbrev);
             if beam.is_empty() {
                 self.converter
                     .convert_greedy(reading, ctx, abbrev)
@@ -879,7 +881,13 @@ impl CkkEngine {
     }
 
     fn ensure_expanded(&mut self) {
-        let needs = matches!(self.state, State::Converting { expanded: false, .. });
+        let needs = matches!(
+            self.state,
+            State::Converting {
+                expanded: false,
+                ..
+            }
+        );
         if !needs {
             return;
         }
@@ -938,8 +946,9 @@ impl CkkEngine {
         if (event.ctrl && matches!(event.key, Key::Char('g') | Key::Char('G')))
             || (!event.ctrl && matches!(event.key, Key::Backspace | Key::Escape))
         {
-            if let State::Converting { reading, abbrev, .. } =
-                std::mem::replace(&mut self.state, State::Direct)
+            if let State::Converting {
+                reading, abbrev, ..
+            } = std::mem::replace(&mut self.state, State::Direct)
             {
                 self.state = State::Preedit {
                     reading,
@@ -981,8 +990,9 @@ impl CkkEngine {
                     }
                 }
                 if back_to_preedit
-                    && let State::Converting { reading, abbrev, .. } =
-                        std::mem::replace(&mut self.state, State::Direct)
+                    && let State::Converting {
+                        reading, abbrev, ..
+                    } = std::mem::replace(&mut self.state, State::Direct)
                 {
                     self.state = State::Preedit {
                         reading,
@@ -1107,10 +1117,7 @@ impl CkkEngine {
             State::Direct => {
                 let text = self.romaji.pending().to_string();
                 let cursor_bytes = text.len();
-                (
-                    PreeditView { text, cursor_bytes },
-                    CandidateView::default(),
-                )
+                (PreeditView { text, cursor_bytes }, CandidateView::default())
             }
             State::Preedit {
                 reading,
@@ -1192,7 +1199,9 @@ mod tests {
             ctx: &ConversionContext,
             _abbrev: bool,
         ) -> Option<(String, f32)> {
-            self.convert_beam(reading, ctx, 4, _abbrev).into_iter().next()
+            self.convert_beam(reading, ctx, 4, _abbrev)
+                .into_iter()
+                .next()
         }
 
         fn convert_beam(
@@ -1477,7 +1486,9 @@ mod tests {
     #[test]
     fn live_preview_and_select_candidate_honor_learning_and_trailing_n() {
         let dict = Arc::new(RwLock::new(DictionaryManager::in_memory()));
-        dict.write().unwrap().record_selection("はし", "これは", "箸");
+        dict.write()
+            .unwrap()
+            .record_selection("はし", "これは", "箸");
         let mut engine = CkkEngine::new(Config::default(), Arc::clone(&dict), Arc::new(MockZenz));
 
         // MockZenz returns "端" first without right context, but learning must win in preview too.
@@ -1495,7 +1506,12 @@ mod tests {
         let _ = engine.refresh_preview(Some("これは"), None);
         let sel = engine.select_candidate(0);
         assert_eq!(sel.commit.as_deref(), Some("てん"));
-        assert!(dict.read().unwrap().top_learned_for_context("て", "").is_none());
+        assert!(
+            dict.read()
+                .unwrap()
+                .top_learned_for_context("て", "")
+                .is_none()
+        );
     }
 
     #[test]
