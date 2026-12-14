@@ -4,6 +4,7 @@
 
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
+#include <fcitx-utils/log.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
@@ -94,7 +95,7 @@ const ModeInfo &modeInfo(CkkMode mode) {
         "Ａ",
         "全角英数",
         "全角英数 (Ａ)",
-        "fcitx-ckk-latin",
+        "fcitx-ckk-fullwidth-latin",
         "ckk-input-mode-fullwidth-latin",
     };
     switch (mode) {
@@ -204,7 +205,10 @@ CkkEngine::CkkEngine(fcitx::Instance *instance)
     auto &uiManager = instance_->userInterfaceManager();
     for (CkkMode mode : kAllModes) {
         auto sub = std::make_unique<CkkModeSubAction>(this, mode);
-        uiManager.registerAction(modeInfo(mode).actionName, sub.get());
+        if (!uiManager.registerAction(modeInfo(mode).actionName, sub.get())) {
+            FCITX_WARN() << "Failed to register action: "
+                         << modeInfo(mode).actionName;
+        }
         modeMenu_->addAction(sub.get());
         modeSubActions_.push_back(std::move(sub));
     }
